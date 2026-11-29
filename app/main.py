@@ -1798,6 +1798,7 @@ if __name__ == '__main__':
     with refresh_col:
         st.write("")
         if st.button("Verileri şimdi yenile", width="stretch"):
+            get_db.clear()
             load_reference_catalog.clear()
             load_match_day.clear()
             count_completed_match_history.clear()

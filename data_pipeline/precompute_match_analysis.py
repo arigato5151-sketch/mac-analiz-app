@@ -109,6 +109,108 @@ def _load_league_history(db: SupabaseRestClient, league_id: int) -> pd.DataFrame
     return history.dropna(subset=["match_date"])
 
 
+def _load_previous_match_context(
+    db: SupabaseRestClient, fixtures: list[dict[str, Any]]
+) -> tuple[pd.DataFrame, dict[int, list[dict[str, Any]]]]:
+    """Load recent-match inputs in batches instead of issuing queries per fixture."""
+    team_ids: set[int] = set()
+    kickoff_values: list[pd.Timestamp] = []
+    for fixture in fixtures:
+        try:
+            team_ids.update(
+                (int(fixture["home_team_id"]), int(fixture["away_team_id"]))
+            )
+            kickoff = pd.to_datetime(fixture["match_date"], utc=True, errors="coerce")
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not pd.isna(kickoff):
+            kickoff_values.append(kickoff)
+
+    if not team_ids or not kickoff_values:
+        return pd.DataFrame(), {}
+
+    latest_kickoff = max(kickoff_values)
+    match_columns = (
+        "id,league_id,home_team_id,away_team_id,match_date,status,"
+        "home_score,away_score"
+    )
+    prior_matches: list[dict[str, Any]] = []
+    sorted_team_ids = sorted(team_ids)
+    for offset in range(0, len(sorted_team_ids), 100):
+        team_chunk = sorted_team_ids[offset : offset + 100]
+        id_list = ",".join(map(str, team_chunk))
+        prior_matches.extend(
+            db.select_all(
+                "matches",
+                columns=match_columns,
+                filters={
+                    "status": "eq.finished",
+                    "home_score": "not.is.null",
+                    "away_score": "not.is.null",
+                    "match_date": f"lt.{latest_kickoff.isoformat()}",
+                    "or": (
+                        f"(home_team_id.in.({id_list}),"
+                        f"away_team_id.in.({id_list}))"
+                    ),
+                },
+                order="match_date.desc,id.desc",
+            )
+        )
+
+    prior_history = pd.DataFrame(prior_matches)
+    if prior_history.empty:
+        return prior_history, {}
+    prior_history["match_date"] = pd.to_datetime(
+        prior_history["match_date"], utc=True, errors="coerce"
+    )
+    for column in ("id", "league_id", "home_team_id", "away_team_id"):
+        prior_history[column] = pd.to_numeric(prior_history[column], errors="coerce")
+    prior_history = prior_history.dropna(
+        subset=["id", "league_id", "home_team_id", "away_team_id", "match_date"]
+    )
+    lineup_match_ids: set[int] = set()
+    for fixture in fixtures:
+        try:
+            fixture_date = pd.to_datetime(
+                fixture["match_date"], utc=True, errors="coerce"
+            )
+            fixture_row = {
+                "home_team_id": fixture["home_team_id"],
+                "away_team_id": fixture["away_team_id"],
+                "kickoff": fixture_date,
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+        if pd.isna(fixture_date):
+            continue
+        candidates = prior_history[prior_history["match_date"] < fixture_date]
+        lineup_match_ids.update(
+            previous_match_ids_for_fixture(fixture_row, candidates).values()
+        )
+
+    match_ids = sorted(lineup_match_ids)
+    lineups_by_match: dict[int, list[dict[str, Any]]] = {}
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        try:
+            lineup_rows = db.select_all(
+                "fixture_lineups",
+                columns=(
+                    "match_id,team_id,formation,coach_name,starters,substitutes,confirmed_at"
+                ),
+                filters={"match_id": f"in.({','.join(map(str, chunk))})"},
+                order="match_id.asc,team_id.asc",
+            )
+        except DatabaseError:
+            return prior_history, {}
+        for lineup in lineup_rows:
+            try:
+                lineups_by_match.setdefault(int(lineup["match_id"]), []).append(lineup)
+            except (KeyError, TypeError, ValueError):
+                continue
+    return prior_history, lineups_by_match
+
+
 def _load_commentary_feedback_summary(
     db: SupabaseRestClient, *, now: datetime
 ) -> dict[str, Any] | None:
@@ -251,6 +353,14 @@ def collect_match_analysis_cache(
                 lineups_by_match.setdefault(int(lineup["match_id"]), []).append(lineup)
             except (KeyError, TypeError, ValueError):
                 continue
+    try:
+        previous_match_history, previous_lineups_by_match = _load_previous_match_context(
+            db, fixtures
+        )
+    except DatabaseError as exc:
+        print(f"Previous match context lookup skipped: {type(exc).__name__}")
+        previous_match_history = pd.DataFrame()
+        previous_lineups_by_match = {}
     for offset in range(0, len(fixture_ids), 100):
         cached_rows = db.select_all(
             "match_analysis_cache",
@@ -381,61 +491,32 @@ def collect_match_analysis_cache(
             "fixture_lineups": lineups_by_match.get(match_id, []),
             "iddaa_odds_quote": latest_odds.get(match_id),
         }
-        try:
-            prior_matches = db.select(
-                "matches",
-                columns=(
-                    "id,league_id,home_team_id,away_team_id,match_date,status,"
-                    "home_score,away_score"
-                ),
-                filters={
-                    "status": "eq.finished",
-                    "home_score": "not.is.null",
-                    "away_score": "not.is.null",
-                    "match_date": f"lt.{match_date.isoformat()}",
-                    "or": (
-                        f"(home_team_id.in.({home_team_id},{away_team_id}),"
-                        f"away_team_id.in.({home_team_id},{away_team_id}))"
-                    ),
-                },
-                limit=100,
-                order="match_date.desc,id.desc",
-            )
-            prior_match_ids = previous_match_ids_for_fixture(
-                row, pd.DataFrame(prior_matches)
-            )
-            prior_lineups = []
-            if prior_match_ids:
-                prior_lineups = db.select_all(
-                    "fixture_lineups",
-                    columns=(
-                        "match_id,team_id,formation,coach_name,starters,substitutes,confirmed_at"
-                    ),
-                    filters={
-                        "match_id": f"in.({','.join(map(str, sorted(set(prior_match_ids.values()))))})"
-                    },
-                    order="match_id.asc,team_id.asc",
-                )
-            prior_dates = {
-                int(item["id"]): pd.to_datetime(item["match_date"], utc=True).isoformat()
-                for item in prior_matches
-                if item.get("id") is not None and item.get("match_date") is not None
-            }
-            prior_competitions = {
-                int(item["id"]): league_names.get(int(item["league_id"]))
-                for item in prior_matches
-                if item.get("id") is not None and item.get("league_id") is not None
-            }
-            row["previous_fixture_lineups"] = [
-                lineup | {
-                    "previous_match_date": prior_dates.get(int(lineup["match_id"])),
-                    "previous_competition": prior_competitions.get(int(lineup["match_id"])),
-                }
-                for lineup in prior_lineups
+        fixture_history = previous_match_history
+        if not fixture_history.empty:
+            fixture_history = fixture_history[
+                fixture_history["match_date"] < match_date
             ]
-        except DatabaseError as exc:
-            print(f"Previous lineup lookup skipped for match_id={match_id}: {type(exc).__name__}")
-            row["previous_fixture_lineups"] = []
+        prior_matches = fixture_history.to_dict("records")
+        prior_match_ids = previous_match_ids_for_fixture(
+            row, fixture_history.reset_index(drop=True)
+        )
+        prior_dates = {
+            int(item["id"]): pd.to_datetime(item["match_date"], utc=True).isoformat()
+            for item in prior_matches
+        }
+        prior_competitions = {
+            int(item["id"]): league_names.get(int(item["league_id"]))
+            for item in prior_matches
+        }
+        selected_previous_ids = set(prior_match_ids.values())
+        row["previous_fixture_lineups"] = [
+            lineup | {
+                "previous_match_date": prior_dates.get(int(lineup["match_id"])),
+                "previous_competition": prior_competitions.get(int(lineup["match_id"])),
+            }
+            for previous_id in selected_previous_ids
+            for lineup in previous_lineups_by_match.get(previous_id, [])
+        ]
         analysis = build_precomputed_match_analysis(
             row, histories[league_id], tuning_by_league[league_id]
         )
@@ -589,14 +670,6 @@ def main() -> None:
         "match_analysis_cache",
         filters={"match_date": f"lt.{datetime.now(timezone.utc).isoformat()}"},
     )
-    for offset in range(0, len(rows), 100):
-        db.upsert(
-            "match_analysis_cache",
-            rows[offset : offset + 100],
-            on_conflict="match_id",
-            return_representation=False,
-            retry_on_timeout=True,
-        )
     summary = {
         "fixtures_cached": len(rows),
         "ai_analyses_cached": sum(
