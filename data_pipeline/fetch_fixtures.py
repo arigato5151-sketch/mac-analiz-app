@@ -83,6 +83,7 @@ def transform_fixtures(
         matches_by_id[int(item["fixture"]["id"])] = {
             "id": int(item["fixture"]["id"]),
             "league_id": league_id,
+            "season": int(item["league"]["season"]) if item["league"].get("season") is not None else None,
             "home_team_id": int(home["id"]),
             "away_team_id": int(away["id"]),
             "match_date": item["fixture"]["date"],

@@ -44,6 +44,7 @@ from app.ai_match_analysis import (
     previous_match_ids_for_fixture,
 )
 from app.components.data import (
+    get_db,
     load_league_match_history,
     load_match_statistics_check_times,
     load_match_day,
@@ -1798,6 +1799,7 @@ if __name__ == '__main__':
     with refresh_col:
         st.write("")
         if st.button("Verileri şimdi yenile", width="stretch"):
+            get_db.clear()
             load_reference_catalog.clear()
             load_match_day.clear()
             count_completed_match_history.clear()

@@ -144,7 +144,7 @@ def sync_iddaa_fixtures(
     }
     matches_in_window = db.select_all(
         "matches",
-        columns="id,league_id,home_team_id,away_team_id,match_date,status,home_score,away_score,home_halftime_score,away_halftime_score",
+        columns="id,league_id,season,home_team_id,away_team_id,match_date,status,home_score,away_score,home_halftime_score,away_halftime_score",
         filters=filters,
         order="match_date.asc,id.asc",
     )
@@ -208,6 +208,7 @@ def sync_iddaa_fixtures(
         fixture_rows.append({
             "id": match_id,
             "league_id": league_id,
+            "season": (target.get("season") if target else None) or LEAGUES_BY_ID[league_id].season,
             "home_team_id": home_id,
             "away_team_id": away_id,
             "match_date": kickoff.isoformat(),

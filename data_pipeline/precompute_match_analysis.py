@@ -17,6 +17,7 @@ from app.main import (
     build_precomputed_match_analysis,
 )
 from app.forecast import tune_recent_form_prior
+from app.market_mapping import iddaa_fair_probabilities
 from app.ai_match_analysis import (
     MatchAnalysisAIError,
     build_compatible_match_analysis_context,
@@ -68,6 +69,16 @@ NUMERIC_HISTORY_COLUMNS = (
 )
 
 
+def _forecast_horizon_key(lead_minutes: float) -> str:
+    if lead_minutes <= 60:
+        return "0_1h"
+    if lead_minutes <= 360:
+        return "1_6h"
+    if lead_minutes <= 1_440:
+        return "6_24h"
+    return "24h_plus"
+
+
 def _json_safe(value: Any) -> Any:
     if isinstance(value, dict):
         return {str(key): _json_safe(item) for key, item in value.items()}
@@ -107,6 +118,108 @@ def _load_league_history(db: SupabaseRestClient, league_id: int) -> pd.DataFrame
             history[column] = pd.NA
         history[column] = pd.to_numeric(history[column], errors="coerce")
     return history.dropna(subset=["match_date"])
+
+
+def _load_previous_match_context(
+    db: SupabaseRestClient, fixtures: list[dict[str, Any]]
+) -> tuple[pd.DataFrame, dict[int, list[dict[str, Any]]]]:
+    """Load recent-match inputs in batches instead of issuing queries per fixture."""
+    team_ids: set[int] = set()
+    kickoff_values: list[pd.Timestamp] = []
+    for fixture in fixtures:
+        try:
+            team_ids.update(
+                (int(fixture["home_team_id"]), int(fixture["away_team_id"]))
+            )
+            kickoff = pd.to_datetime(fixture["match_date"], utc=True, errors="coerce")
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not pd.isna(kickoff):
+            kickoff_values.append(kickoff)
+
+    if not team_ids or not kickoff_values:
+        return pd.DataFrame(), {}
+
+    latest_kickoff = max(kickoff_values)
+    match_columns = (
+        "id,league_id,home_team_id,away_team_id,match_date,status,"
+        "home_score,away_score"
+    )
+    prior_matches: list[dict[str, Any]] = []
+    sorted_team_ids = sorted(team_ids)
+    for offset in range(0, len(sorted_team_ids), 100):
+        team_chunk = sorted_team_ids[offset : offset + 100]
+        id_list = ",".join(map(str, team_chunk))
+        prior_matches.extend(
+            db.select_all(
+                "matches",
+                columns=match_columns,
+                filters={
+                    "status": "eq.finished",
+                    "home_score": "not.is.null",
+                    "away_score": "not.is.null",
+                    "match_date": f"lt.{latest_kickoff.isoformat()}",
+                    "or": (
+                        f"(home_team_id.in.({id_list}),"
+                        f"away_team_id.in.({id_list}))"
+                    ),
+                },
+                order="match_date.desc,id.desc",
+            )
+        )
+
+    prior_history = pd.DataFrame(prior_matches)
+    if prior_history.empty:
+        return prior_history, {}
+    prior_history["match_date"] = pd.to_datetime(
+        prior_history["match_date"], utc=True, errors="coerce"
+    )
+    for column in ("id", "league_id", "home_team_id", "away_team_id"):
+        prior_history[column] = pd.to_numeric(prior_history[column], errors="coerce")
+    prior_history = prior_history.dropna(
+        subset=["id", "league_id", "home_team_id", "away_team_id", "match_date"]
+    )
+    lineup_match_ids: set[int] = set()
+    for fixture in fixtures:
+        try:
+            fixture_date = pd.to_datetime(
+                fixture["match_date"], utc=True, errors="coerce"
+            )
+            fixture_row = {
+                "home_team_id": fixture["home_team_id"],
+                "away_team_id": fixture["away_team_id"],
+                "kickoff": fixture_date,
+            }
+        except (KeyError, TypeError, ValueError):
+            continue
+        if pd.isna(fixture_date):
+            continue
+        candidates = prior_history[prior_history["match_date"] < fixture_date]
+        lineup_match_ids.update(
+            previous_match_ids_for_fixture(fixture_row, candidates).values()
+        )
+
+    match_ids = sorted(lineup_match_ids)
+    lineups_by_match: dict[int, list[dict[str, Any]]] = {}
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        try:
+            lineup_rows = db.select_all(
+                "fixture_lineups",
+                columns=(
+                    "match_id,team_id,formation,coach_name,starters,substitutes,confirmed_at"
+                ),
+                filters={"match_id": f"in.({','.join(map(str, chunk))})"},
+                order="match_id.asc,team_id.asc",
+            )
+        except DatabaseError:
+            return prior_history, {}
+        for lineup in lineup_rows:
+            try:
+                lineups_by_match.setdefault(int(lineup["match_id"]), []).append(lineup)
+            except (KeyError, TypeError, ValueError):
+                continue
+    return prior_history, lineups_by_match
 
 
 def _load_commentary_feedback_summary(
@@ -205,6 +318,9 @@ def collect_match_analysis_cache(
             f"{commentary_feedback['sample_size']} votes; aggregate style guidance enabled."
         )
     cached_ai: dict[int, dict[str, Any]] = {}
+    preserve_existing_ai = (
+        get_optional_setting("AI_MISSING_ONLY").lower() == "true"
+    )
     fixture_ids = [str(item["id"]) for item in fixtures if item.get("id") is not None]
     latest_odds: dict[int, dict[str, Any]] = {}
     for offset in range(0, len(fixture_ids), 100):
@@ -222,6 +338,9 @@ def collect_match_analysis_cache(
         )
         for quote in quote_rows:
             try:
+                captured_at = pd.to_datetime(quote.get("captured_at"), utc=True, errors="coerce")
+                if pd.isna(captured_at) or captured_at > pd.Timestamp(reference):
+                    continue
                 latest_odds[int(quote["match_id"])] = quote
             except (KeyError, TypeError, ValueError):
                 continue
@@ -248,6 +367,14 @@ def collect_match_analysis_cache(
                 lineups_by_match.setdefault(int(lineup["match_id"]), []).append(lineup)
             except (KeyError, TypeError, ValueError):
                 continue
+    try:
+        previous_match_history, previous_lineups_by_match = _load_previous_match_context(
+            db, fixtures
+        )
+    except DatabaseError as exc:
+        print(f"Previous match context lookup skipped: {type(exc).__name__}")
+        previous_match_history = pd.DataFrame()
+        previous_lineups_by_match = {}
     for offset in range(0, len(fixture_ids), 100):
         cached_rows = db.select_all(
             "match_analysis_cache",
@@ -261,7 +388,11 @@ def collect_match_analysis_cache(
                 cached.get("model_version") == ANALYSIS_MODEL_VERSION
                 and isinstance(cached_analysis, dict)
                 and cached_analysis.get("ai_analysis")
-                and cached_analysis.get("commentary_feedback_revision") == feedback_revision
+                and (
+                    preserve_existing_ai
+                    or cached_analysis.get("commentary_feedback_revision")
+                    == feedback_revision
+                )
             ):
                 cached_ai[int(cached["match_id"])] = {
                     "analysis": cached_analysis["ai_analysis"],
@@ -297,7 +428,7 @@ def collect_match_analysis_cache(
             "model": get_optional_setting("GROQ_MODEL", "openai/gpt-oss-20b"),
             "strict_json_schema": "true",
             "reasoning_effort": "low",
-            "max_output_tokens": 800,
+            "max_output_tokens": 2400,
             "request_timeout_seconds": 20,
             "request_delay_seconds": 15,
         },
@@ -310,14 +441,14 @@ def collect_match_analysis_cache(
                 "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"
             ),
             "strict_json_schema": False,
-            "max_output_tokens": 1800,
+            "max_output_tokens": 2600,
             "extra_body": {
                 "chat_template_kwargs": {
                     "enable_thinking": False,
                     "force_nonempty_content": True,
                 }
             },
-            "request_timeout_seconds": 60,
+            "request_timeout_seconds": 90,
             "request_delay_seconds": 5,
         },
         {
@@ -336,6 +467,7 @@ def collect_match_analysis_cache(
     histories: dict[int, pd.DataFrame] = {}
     tuning_by_league: dict[int, dict[str, Any] | None] = {}
     rows: list[dict[str, Any]] = []
+    forecast_snapshots: list[dict[str, Any]] = []
     cache_row_by_match: dict[int, dict[str, Any]] = {}
     ai_contexts: list[dict[str, Any]] = []
     analysis_by_match: dict[int, dict[str, Any]] = {}
@@ -374,64 +506,57 @@ def collect_match_analysis_cache(
             "fixture_lineups": lineups_by_match.get(match_id, []),
             "iddaa_odds_quote": latest_odds.get(match_id),
         }
-        try:
-            prior_matches = db.select(
-                "matches",
-                columns=(
-                    "id,league_id,home_team_id,away_team_id,match_date,status,"
-                    "home_score,away_score"
-                ),
-                filters={
-                    "status": "eq.finished",
-                    "home_score": "not.is.null",
-                    "away_score": "not.is.null",
-                    "match_date": f"lt.{match_date.isoformat()}",
-                    "or": (
-                        f"(home_team_id.in.({home_team_id},{away_team_id}),"
-                        f"away_team_id.in.({home_team_id},{away_team_id}))"
-                    ),
-                },
-                limit=100,
-                order="match_date.desc,id.desc",
-            )
-            prior_match_ids = previous_match_ids_for_fixture(
-                row, pd.DataFrame(prior_matches)
-            )
-            prior_lineups = []
-            if prior_match_ids:
-                prior_lineups = db.select_all(
-                    "fixture_lineups",
-                    columns=(
-                        "match_id,team_id,formation,coach_name,starters,substitutes,confirmed_at"
-                    ),
-                    filters={
-                        "match_id": f"in.({','.join(map(str, sorted(set(prior_match_ids.values()))))})"
-                    },
-                    order="match_id.asc,team_id.asc",
-                )
-            prior_dates = {
-                int(item["id"]): pd.to_datetime(item["match_date"], utc=True).isoformat()
-                for item in prior_matches
-                if item.get("id") is not None and item.get("match_date") is not None
-            }
-            prior_competitions = {
-                int(item["id"]): league_names.get(int(item["league_id"]))
-                for item in prior_matches
-                if item.get("id") is not None and item.get("league_id") is not None
-            }
-            row["previous_fixture_lineups"] = [
-                lineup | {
-                    "previous_match_date": prior_dates.get(int(lineup["match_id"])),
-                    "previous_competition": prior_competitions.get(int(lineup["match_id"])),
-                }
-                for lineup in prior_lineups
+        fixture_history = previous_match_history
+        if not fixture_history.empty:
+            fixture_history = fixture_history[
+                fixture_history["match_date"] < match_date
             ]
-        except DatabaseError as exc:
-            print(f"Previous lineup lookup skipped for match_id={match_id}: {type(exc).__name__}")
-            row["previous_fixture_lineups"] = []
+        prior_matches = fixture_history.to_dict("records")
+        prior_match_ids = previous_match_ids_for_fixture(
+            row, fixture_history.reset_index(drop=True)
+        )
+        prior_dates = {
+            int(item["id"]): pd.to_datetime(item["match_date"], utc=True).isoformat()
+            for item in prior_matches
+        }
+        prior_competitions = {
+            int(item["id"]): league_names.get(int(item["league_id"]))
+            for item in prior_matches
+        }
+        selected_previous_ids = set(prior_match_ids.values())
+        row["previous_fixture_lineups"] = [
+            lineup | {
+                "previous_match_date": prior_dates.get(int(lineup["match_id"])),
+                "previous_competition": prior_competitions.get(int(lineup["match_id"])),
+            }
+            for previous_id in selected_previous_ids
+            for lineup in previous_lineups_by_match.get(previous_id, [])
+        ]
         analysis = build_precomputed_match_analysis(
             row, histories[league_id], tuning_by_league[league_id]
         )
+        forecast = analysis.get("forecast")
+        if isinstance(forecast, dict):
+            lead_minutes = (match_date - pd.Timestamp(reference)).total_seconds() / 60
+            if lead_minutes > 0:
+                quote = latest_odds.get(match_id)
+                forecast_snapshots.append({
+                    "match_id": match_id,
+                    "model_version": ANALYSIS_MODEL_VERSION,
+                    "horizon_key": _forecast_horizon_key(lead_minutes),
+                    "captured_at": reference.isoformat(),
+                    "kickoff_at": match_date.isoformat(),
+                    "lead_minutes": lead_minutes,
+                    "prob_home_win": float(forecast["home_win"]),
+                    "prob_draw": float(forecast["draw"]),
+                    "prob_away_win": float(forecast["away_win"]),
+                    "prob_over_2_5": float(forecast["over_2_5"]),
+                    "prob_btts": float(forecast["btts"]),
+                    "iddaa_market_probabilities": iddaa_fair_probabilities(
+                        quote.get("odds") if quote else None
+                    ),
+                    "odds_captured_at": quote.get("captured_at") if quote else None,
+                })
         is_daily_fixture = match_date.tz_convert(ISTANBUL).date() == daily_fixture_date
         if analysis.get("forecast") and is_daily_fixture:
             daily_fixture_count += 1
@@ -441,8 +566,13 @@ def collect_match_analysis_cache(
             odds_revision = iddaa_odds_revision(latest_odds.get(match_id))
             if (
                 match_id in cached_ai
-                and cached_ai[match_id].get("lineup_revision") == lineup_revision
-                and cached_ai[match_id].get("odds_revision") == odds_revision
+                and (
+                    preserve_existing_ai
+                    or (
+                        cached_ai[match_id].get("lineup_revision") == lineup_revision
+                        and cached_ai[match_id].get("odds_revision") == odds_revision
+                    )
+                )
             ):
                 ai_package = cached_ai[match_id]
                 analysis["ai_analysis"] = ai_package["analysis"]
@@ -492,6 +622,16 @@ def collect_match_analysis_cache(
             "match_analysis_cache",
             rows[offset : offset + 100],
             on_conflict="match_id",
+            return_representation=False,
+            retry_on_timeout=True,
+        )
+    for offset in range(0, len(forecast_snapshots), 100):
+        db.upsert(
+            "forecast_evaluation_snapshots",
+            forecast_snapshots[offset : offset + 100],
+            on_conflict="match_id,model_version,horizon_key",
+            return_representation=False,
+            retry_on_timeout=True,
         )
     # Process only today's fixture contexts in kickoff order; future forecasts
     # remain available without requiring an on-demand AI request in the card.
@@ -536,6 +676,8 @@ def collect_match_analysis_cache(
                     "match_analysis_cache",
                     updated_rows,
                     on_conflict="match_id",
+                    return_representation=False,
+                    retry_on_timeout=True,
                 )
             missing = {int(context["match_id"]) for context in batch} - packages.keys()
             ai_failures += len(missing)
@@ -573,12 +715,6 @@ def main() -> None:
         "match_analysis_cache",
         filters={"match_date": f"lt.{datetime.now(timezone.utc).isoformat()}"},
     )
-    for offset in range(0, len(rows), 100):
-        db.upsert(
-            "match_analysis_cache",
-            rows[offset : offset + 100],
-            on_conflict="match_id",
-        )
     summary = {
         "fixtures_cached": len(rows),
         "ai_analyses_cached": sum(

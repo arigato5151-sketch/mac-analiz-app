@@ -1006,9 +1006,9 @@ def generate_match_analysis(
         "ayrı gösterilir. Sadece candidate_markets içindeki tam adları seç; low ve "
         "medium gruplarına farklı market türlerinden birer kısa gerekçeli seçim yaz. "
         "Her maçta analysis ve risk_selections alanları zorunludur; çıktı yalnızca "
-        'istenen JSON nesnesi olsun: {"matches":[{"match_id":123,"analysis":"...",'
+        'istenen JSON nesnesi olsun: {"matches":[{"match_id":123,'
         '"risk_selections":{"low":[{"market":"...","reason":"..."}],'
-        '"medium":[{"market":"...","reason":"..."}]}}]}.'
+        '"medium":[{"market":"...","reason":"..."}]},"analysis":"..."}]}.'
     )
     if instructions_override:
         instructions = instructions_override
@@ -1065,7 +1065,9 @@ def generate_match_analysis(
                         "Content-Type": "application/json",
                     },
                     json=compatible_body,
-                    timeout=request_timeout_seconds,
+                    # Keep connection establishment bounded while allowing the
+                    # provider's model generation its configured read window.
+                    timeout=(10, request_timeout_seconds),
                 )
                 if compatible_response.status_code != 429 or attempt:
                     break
@@ -1101,11 +1103,24 @@ def generate_match_analysis(
                     if isinstance(error_data, dict)
                     else str(error_data)
                 )
+                failed_generation = (
+                    error_data.get("failed_generation", "")
+                    if isinstance(error_data, dict)
+                    else ""
+                )
             except (ValueError, AttributeError):
                 diagnostic = compatible_response.text[:300]
+                failed_generation = ""
             if not diagnostic:
                 diagnostic = compatible_response.text[:300]
             diagnostic = str(diagnostic).strip()[:300]
+            if failed_generation:
+                failed_generation_summary = re.sub(
+                    r"\s+", " ", str(failed_generation)
+                ).strip()[:180]
+                diagnostic = (
+                    f"{diagnostic}; failed_generation={failed_generation_summary}"
+                )[:500]
             suffix = f": {diagnostic}" if diagnostic else ""
             raise MatchAnalysisAIError(
                 f"{provider} API isteği başarısız oldu "
@@ -1117,8 +1132,18 @@ def generate_match_analysis(
             choice = choices[0]
             message = choice.get("message", {})
             output = str(message.get("content") or "").strip()
+            finish_reason = str(choice.get("finish_reason") or "unknown")
         except (ValueError, AttributeError, IndexError, TypeError) as exc:
             raise MatchAnalysisAIError(f"{provider} API yanıtı okunamadı.") from exc
+        if finish_reason == "length":
+            usage = compatible_payload.get("usage") or {}
+            completion_tokens = (
+                usage.get("completion_tokens") if isinstance(usage, dict) else None
+            )
+            raise MatchAnalysisAIError(
+                f"{provider} çıktıyı token sınırında kesti "
+                f"(completion_tokens={completion_tokens})."
+            )
         if not output:
             usage = compatible_payload.get("usage") or {}
             completion_tokens = (
@@ -1507,10 +1532,11 @@ def generate_match_ai_packages(
         "tekrarlama; bunları ayrıca risk_selections alanına yaz. Her risk grubuna farklı "
         "market türlerinden iki geçerli seçim koy: low temkinli, medium dengeli; yüksek "
         "riskli seçim üretme ve market olasılıklarını değiştirme. Her girişteki match_id "
-        "değerini aynen koru. Yalnızca bu JSON şemasını döndür: "
-        "{\"matches\":[{\"match_id\":123,\"analysis\":\"...\","
+        "değerini aynen koru. JSON nesnesinde önce risk_selections, sonra analysis "
+        "alanını üret. Yalnızca bu JSON şemasını döndür: "
+        "{\"matches\":[{\"match_id\":123,"
         "\"risk_selections\":{\"low\":[{\"market\":\"...\",\"reason\":\"...\"}],"
-        "\"medium\":[...]}}]}"
+        "\"medium\":[...]},\"analysis\":\"...\"}]}"
     )
     selection_schema = {
         "type": "ARRAY",
@@ -1532,7 +1558,6 @@ def generate_match_ai_packages(
                     "type": "OBJECT",
                     "properties": {
                         "match_id": {"type": "INTEGER"},
-                        "analysis": {"type": "STRING"},
                         "risk_selections": {
                             "type": "OBJECT",
                             "properties": {
@@ -1541,8 +1566,9 @@ def generate_match_ai_packages(
                             },
                             "required": ["low", "medium"],
                         },
+                        "analysis": {"type": "STRING"},
                     },
-                    "required": ["match_id", "analysis", "risk_selections"],
+                    "required": ["match_id", "risk_selections", "analysis"],
                 },
             },
         },
@@ -1639,11 +1665,12 @@ def generate_match_ai_packages(
                 "Sadece candidate_markets içindeki tam adları seç; low ve medium gruplarına "
                 "farklı market türlerinden birer kısa gerekçeli seçim yaz. Kesinlik veya kazanç "
                 "garantisi verme. Girdi match_id değerlerini koru. "
-                "Her maçta analysis ve risk_selections alanları zorunludur; risk_selections "
-                "içinde low ve medium dizileri bulunmalıdır. "
-                'JSON biçimi: {"matches":[{"match_id":123,"analysis":"...",'
+                "Her maçta risk_selections ve analysis alanları zorunludur. JSON nesnesinde "
+                "risk_selections alanını analysis alanından önce yaz; low ve medium "
+                "dizilerinin ikisi de bulunmalıdır. "
+                'JSON biçimi: {"matches":[{"match_id":123,'
                 '"risk_selections":{"low":[{"market":"...","reason":"..."}],'
-                '"medium":[{"market":"...","reason":"..."}]}}]}. '
+                '"medium":[{"market":"...","reason":"..."}]},"analysis":"..."}]}. '
                 "Yalnızca bu JSON nesnesini döndür."
             )
             provider_output_tokens = 1200
