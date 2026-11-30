@@ -44,6 +44,7 @@ from app.ai_match_analysis import (
     previous_match_ids_for_fixture,
 )
 from app.components.data import (
+    get_db,
     load_league_match_history,
     load_match_statistics_check_times,
     load_match_day,
