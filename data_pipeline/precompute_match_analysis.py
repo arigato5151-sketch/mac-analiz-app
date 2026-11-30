@@ -17,6 +17,7 @@ from app.main import (
     build_precomputed_match_analysis,
 )
 from app.forecast import tune_recent_form_prior
+from app.market_mapping import iddaa_fair_probabilities
 from app.ai_match_analysis import (
     MatchAnalysisAIError,
     build_compatible_match_analysis_context,
@@ -66,6 +67,16 @@ NUMERIC_HISTORY_COLUMNS = (
     "home_possession",
     "away_possession",
 )
+
+
+def _forecast_horizon_key(lead_minutes: float) -> str:
+    if lead_minutes <= 60:
+        return "0_1h"
+    if lead_minutes <= 360:
+        return "1_6h"
+    if lead_minutes <= 1_440:
+        return "6_24h"
+    return "24h_plus"
 
 
 def _json_safe(value: Any) -> Any:
@@ -327,6 +338,9 @@ def collect_match_analysis_cache(
         )
         for quote in quote_rows:
             try:
+                captured_at = pd.to_datetime(quote.get("captured_at"), utc=True, errors="coerce")
+                if pd.isna(captured_at) or captured_at > pd.Timestamp(reference):
+                    continue
                 latest_odds[int(quote["match_id"])] = quote
             except (KeyError, TypeError, ValueError):
                 continue
@@ -453,6 +467,7 @@ def collect_match_analysis_cache(
     histories: dict[int, pd.DataFrame] = {}
     tuning_by_league: dict[int, dict[str, Any] | None] = {}
     rows: list[dict[str, Any]] = []
+    forecast_snapshots: list[dict[str, Any]] = []
     cache_row_by_match: dict[int, dict[str, Any]] = {}
     ai_contexts: list[dict[str, Any]] = []
     analysis_by_match: dict[int, dict[str, Any]] = {}
@@ -520,6 +535,28 @@ def collect_match_analysis_cache(
         analysis = build_precomputed_match_analysis(
             row, histories[league_id], tuning_by_league[league_id]
         )
+        forecast = analysis.get("forecast")
+        if isinstance(forecast, dict):
+            lead_minutes = (match_date - pd.Timestamp(reference)).total_seconds() / 60
+            if lead_minutes > 0:
+                quote = latest_odds.get(match_id)
+                forecast_snapshots.append({
+                    "match_id": match_id,
+                    "model_version": ANALYSIS_MODEL_VERSION,
+                    "horizon_key": _forecast_horizon_key(lead_minutes),
+                    "captured_at": reference.isoformat(),
+                    "kickoff_at": match_date.isoformat(),
+                    "lead_minutes": lead_minutes,
+                    "prob_home_win": float(forecast["home_win"]),
+                    "prob_draw": float(forecast["draw"]),
+                    "prob_away_win": float(forecast["away_win"]),
+                    "prob_over_2_5": float(forecast["over_2_5"]),
+                    "prob_btts": float(forecast["btts"]),
+                    "iddaa_market_probabilities": iddaa_fair_probabilities(
+                        quote.get("odds") if quote else None
+                    ),
+                    "odds_captured_at": quote.get("captured_at") if quote else None,
+                })
         is_daily_fixture = match_date.tz_convert(ISTANBUL).date() == daily_fixture_date
         if analysis.get("forecast") and is_daily_fixture:
             daily_fixture_count += 1
@@ -585,6 +622,14 @@ def collect_match_analysis_cache(
             "match_analysis_cache",
             rows[offset : offset + 100],
             on_conflict="match_id",
+            return_representation=False,
+            retry_on_timeout=True,
+        )
+    for offset in range(0, len(forecast_snapshots), 100):
+        db.upsert(
+            "forecast_evaluation_snapshots",
+            forecast_snapshots[offset : offset + 100],
+            on_conflict="match_id,model_version,horizon_key",
             return_representation=False,
             retry_on_timeout=True,
         )

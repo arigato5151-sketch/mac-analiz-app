@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import unicodedata
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -13,6 +12,7 @@ import streamlit as st
 
 from app.components.data import get_db
 from app.metrics import _expected_calibration_error
+from app.market_mapping import iddaa_fair_probabilities
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 
@@ -95,73 +95,51 @@ def load_evaluated_prediction_results(
         candidates = quotes_by_match.get(int(record["match_id"]), [])
         for captured_at, payload in reversed(candidates):
             if captured_at <= predicted_at:
-                record["iddaa_market_probs"] = _iddaa_fair_probabilities(payload)
+                record["iddaa_market_probs"] = iddaa_fair_probabilities(payload)
                 break
     return records
 
 
-def _normalized_text(value: Any) -> str:
-    text = unicodedata.normalize("NFKD", str(value or "").casefold())
-    return "".join(char for char in text if not unicodedata.combining(char)).replace("ı", "i")
-
-
-def _iddaa_fair_probabilities(payload: Any) -> dict[str, list[float]]:
-    """Extract de-vig 1X2, O/U 2.5 and BTTS probabilities from a quote."""
-    if not isinstance(payload, dict) or not isinstance(payload.get("markets"), list):
-        return {}
-    groups: dict[str, dict[str, float]] = {}
-    for market in payload["markets"]:
-        if not isinstance(market, dict) or not isinstance(market.get("selections"), list):
-            continue
-        name = _normalized_text(market.get("market_name"))
-        line = str(market.get("line") or "").replace(",", ".")
-        selections: dict[str, float] = {}
-        for selection in market["selections"]:
-            if not isinstance(selection, dict):
-                continue
-            label = _normalized_text(selection.get("name") or selection.get("id"))
-            try:
-                odd = float(selection.get("odds", selection.get("display_odds")))
-            except (TypeError, ValueError):
-                continue
-            if not math.isfinite(odd) or odd <= 1:
-                continue
-            if label in {"1", "1.", "ev sahibi", "ev sahibi kazanir"}:
-                outcome = "home"
-            elif label in {"x", "0", "beraberlik"}:
-                outcome = "draw"
-            elif label in {"2", "2.", "deplasman", "deplasman kazanir"}:
-                outcome = "away"
-            elif label in {"ust", "over"}:
-                outcome = "over"
-            elif label in {"alt", "under"}:
-                outcome = "under"
-            elif label in {"var", "evet", "yes"}:
-                outcome = "yes"
-            elif label in {"yok", "hayir", "no"}:
-                outcome = "no"
-            else:
-                continue
-            selections[outcome] = 1 / odd
-        is_full_match = not any(token in name for token in ("ilk yari", "1. yari", "first half", "half time"))
-        is_match_result = is_full_match and any(token in name for token in ("mac sonucu", "match result", "1x2"))
-        is_match_total = is_full_match and any(
-            token in name for token in ("mac sonucu", "toplam gol", "total goals", "goal total")
-        ) and not any(token in name for token in ("ev sahibi", "deplasman", "home team", "away team", "korner", "corner"))
-        if is_match_result and {"home", "draw", "away"}.issubset(selections):
-            groups["1X2"] = {key: selections[key] for key in ("home", "draw", "away")}
-        elif {"over", "under"}.issubset(selections) and (
-            is_match_total and (line in {"2.5", "2.50"} or "2.5" in name)
-        ):
-            groups["Toplam gol 2,5 üst"] = {key: selections[key] for key in ("over", "under")}
-        elif {"yes", "no"}.issubset(selections) and any(token in name for token in ("karsilikli", "kg", "both teams")):
-            groups["Karşılıklı gol (KG Var)"] = {key: selections[key] for key in ("yes", "no")}
-    normalized: dict[str, list[float]] = {}
-    for market, values in groups.items():
-        total = sum(values.values())
-        if total > 0 and math.isfinite(total):
-            normalized[market] = [value / total for value in values.values()]
-    return normalized
+@st.cache_data(ttl=900, show_spinner="Zaman damgalı gölge tahminler yükleniyor…")
+def load_forecast_evaluation_results(
+    start_day: date,
+    end_day: date,
+    model_version: str | None = None,
+    league_ids: tuple[int, ...] | None = None,
+) -> list[dict[str, Any]]:
+    """Load completed shadow forecasts with odds known at capture time."""
+    if start_day > end_day:
+        raise ValueError("Performance start date must not be after end date")
+    start = datetime.combine(start_day, time.min, tzinfo=ISTANBUL).astimezone(timezone.utc)
+    end = datetime.combine(end_day + timedelta(days=1), time.min, tzinfo=ISTANBUL).astimezone(timezone.utc)
+    filters: dict[str, str | int] = {
+        "match_date": f"gte.{start.isoformat()}",
+        "and": f"(match_date.lt.{end.isoformat()})",
+    }
+    if model_version is not None:
+        filters["model_version"] = f"eq.{model_version}"
+    if league_ids is not None:
+        normalized_ids = tuple(sorted({int(value) for value in league_ids}))
+        if not normalized_ids:
+            return []
+        filters["league_id"] = (
+            f"eq.{normalized_ids[0]}"
+            if len(normalized_ids) == 1
+            else f"in.({','.join(map(str, normalized_ids))})"
+        )
+    records = get_db().select_all(
+        "forecast_evaluation_results",
+        columns=(
+            "match_id,model_version,horizon_key,captured_at,predicted_at,match_date,lead_minutes,"
+            "odds_captured_at,iddaa_market_probabilities,league_id,league_name,season,actual_result,"
+            "over_2_5_actual,btts_actual,prob_home_win,prob_draw,prob_away_win,prob_over_2_5,prob_btts"
+        ),
+        filters=filters,
+        order="match_date.asc,match_id.asc,horizon_key.asc",
+    )
+    for record in records:
+        record["iddaa_market_probs"] = record.pop("iddaa_market_probabilities", {}) or {}
+    return records
 
 
 @st.cache_data(ttl=900, max_entries=16, show_spinner=False)
@@ -571,3 +549,59 @@ def render_performance() -> None:
                     "Log-loss farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
                 },
             )
+    st.markdown("#### Zaman damgalı gölge tahminler")
+    try:
+        shadow_records = load_forecast_evaluation_results(
+            start_day,
+            end_day,
+            model_version=(version_filter if version_filter != "Tüm sürümler" else None),
+            league_ids=selected_league_ids,
+        )
+    except Exception as exc:
+        st.info(f"Zaman damgalı değerlendirme kayıtları henüz kullanılamıyor: {exc}")
+        return
+    if not shadow_records:
+        st.info("Gölge değerlendirme kayıtları, yeni zaman damgalı tahminler maçları tamamlandıktan sonra burada görünür.")
+        return
+    shadow_matches = len({int(row["match_id"]) for row in shadow_records if row.get("match_id") is not None})
+    st.caption(
+        f"{len(shadow_records):,} ufuk kaydı · {shadow_matches:,} maç. Her maç ve ufuk için en son gölge tahmin saklanır. "
+        "Oranlar tahmin anında veya öncesinde yakalanmış kayıtla eşleşir; sonradan oluşan oranlar kullanılmaz."
+    )
+    shadow_segments = segmented_core_market_rows(shadow_records)
+    shadow_tabs = st.tabs(["Lig · gölge", "Sezon · gölge", "Ufuk · gölge"])
+    for tab, key in zip(shadow_tabs, ("Lig", "Sezon", "Tahmin ufku")):
+        with tab:
+            shadow_table = shadow_segments[key]
+            if shadow_table.empty:
+                st.info("Bu kırılımda henüz tamamlanmış gölge tahmin bulunmuyor.")
+            else:
+                st.dataframe(
+                    shadow_table,
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "Brier": st.column_config.NumberColumn(format="%.3f"),
+                        "Log-loss": st.column_config.NumberColumn(format="%.3f"),
+                        "Kalibrasyon hatası": st.column_config.NumberColumn(format="%.3f"),
+                    },
+                )
+    shadow_comparison, shadow_covered = model_vs_iddaa_rows(shadow_records)
+    st.markdown("##### Gölge tahmin · IdDaa karşılaştırması")
+    st.caption(f"Tahmin öncesi IdDaa oranı bulunan gölge örnekler: {shadow_covered}/{shadow_matches} maç.")
+    if shadow_comparison.empty:
+        st.info("Eşleşmiş gölge tahmin ve tahmin öncesi IdDaa oranı henüz oluşmadı.")
+    else:
+        st.dataframe(
+            shadow_comparison,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Model Brier": st.column_config.NumberColumn(format="%.3f"),
+                "IdDaa Brier": st.column_config.NumberColumn(format="%.3f"),
+                "Brier farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
+                "Model log-loss": st.column_config.NumberColumn(format="%.3f"),
+                "IdDaa log-loss": st.column_config.NumberColumn(format="%.3f"),
+                "Log-loss farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
+            },
+        )

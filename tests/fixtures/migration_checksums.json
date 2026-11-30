@@ -48,5 +48,6 @@
   "047_latest_iddaa_quote_rpc": "ea5f8f8cf8a55fb077b94a208a67ad260ff019605a9ae8ad3d50cd114e30a23a",
   "048_evaluated_prediction_filter_options": "138c786a7e1f5f6850250a4b92ec73be5c78d416a09c128c2af7659635c5a45b",
   "049_limit_ai_feedback_rate": "69a370ae5cc4aacb025aa0887568c55de67ace70a000e7b49ee582074e381b83",
-  "050_prediction_season_performance": "9e29c20bf23ccfc2bb60c65f8c340fc6ba24422e5fdcb40a358eab07a4d1a143"
+  "050_prediction_season_performance": "9e29c20bf23ccfc2bb60c65f8c340fc6ba24422e5fdcb40a358eab07a4d1a143",
+  "051_forecast_evaluation_snapshots": "dd0c42cfc160697384a1c3cfd182cf912e72851fc7d713e1178552f1c7c2e981"
 }
