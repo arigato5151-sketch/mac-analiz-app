@@ -34,6 +34,8 @@ Migration `045_ai_analysis_feedback.sql` creates an insert-only, anonymous feedb
 
 Migration `049_limit_ai_feedback_rate.sql` caps feedback inserts at 30 per session UUID per rolling hour. An advisory transaction lock keeps simultaneous requests for the same UUID from bypassing the count. This limits accidental or basic scripted floods without storing IP addresses; it is not a strong identity-based abuse control because a determined caller can generate new UUIDs.
 
+Migration `050_prediction_season_performance.sql` adds the source season to fixtures and exposes it in evaluated prediction results. Existing historical rows stay `NULL` until fixture backfill refreshes them from the upstream league-season field; reports label those rows as unknown rather than guessing a season from the calendar year.
+
 Nightly analysis may use the previous 30 days of feedback as style guidance only after at least five votes are present. The pipeline passes aggregate helpful rate and fixed issue-code counts; it does not expose match IDs, session IDs, hashes, or comment text to Gemini. Feedback cannot alter model probabilities or match facts.
 
 The `Confirmed lineups refresh` workflow polls imminent fixtures. It resolves the IdDaa match to an API-Football fixture only when the competition, both home/away team names, kickoff window, and one-to-one candidate check all agree; ambiguous or partial lineups are skipped. API-Football documents lineups as typically appearing 20–40 minutes before kickoff, with competition-dependent coverage, so missing lineups are normal and are never inferred.
