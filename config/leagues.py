@@ -77,6 +77,10 @@ TRACKED_LEAGUES: tuple[LeagueConfig, ...] = (
     LeagueConfig(32, "World Cup Qualification South America", "World", 2026),
 )
 
+DOMESTIC_CUP_LEAGUE_IDS: tuple[int, ...] = (
+    45, 48, 143, 137, 81, 206, 90, 147, 66, 96, 181,
+)
+
 LEAGUES_BY_ID: dict[int, LeagueConfig] = {
     league.id: league for league in TRACKED_LEAGUES
 }

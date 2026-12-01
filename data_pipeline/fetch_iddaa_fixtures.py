@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from config.leagues import LEAGUES_BY_ID, TRACKED_LEAGUE_IDS
+from config.leagues import DOMESTIC_CUP_LEAGUE_IDS, LEAGUES_BY_ID, TRACKED_LEAGUE_IDS
 from config.settings import get_settings
 from data_pipeline.fetch_iddaa_odds import (
     competition_league_ids,
@@ -34,6 +34,32 @@ def _new_team_id(name: str, occupied: set[int]) -> int:
         candidate = TEAM_ID_BASE + (candidate - TEAM_ID_BASE + 1) % TEAM_ID_RANGE
     occupied.add(candidate)
     return candidate
+
+
+def _stale_fixture_ids(
+    matches: list[dict[str, Any]],
+    *,
+    seen_existing_ids: set[int],
+    seen_ids: set[int],
+    current_utc: datetime,
+) -> list[int]:
+    """Hide stale IdDaa fixtures, preserving API-backed cup schedules."""
+    hidden: list[int] = []
+    for match in matches:
+        match_id = int(match["id"])
+        if (
+            match_id in seen_existing_ids
+            or match_id in seen_ids
+            or match.get("status") not in {"scheduled", "live"}
+            or int(match.get("league_id") or 0) in DOMESTIC_CUP_LEAGUE_IDS
+        ):
+            continue
+        kickoff = datetime.fromisoformat(
+            str(match["match_date"]).replace("Z", "+00:00")
+        )
+        if kickoff > current_utc:
+            hidden.append(match_id)
+    return hidden
 
 
 def _team_ids(
@@ -264,18 +290,13 @@ def sync_iddaa_fixtures(
 
     # The app should reflect the bulletin: a future fixture no longer listed
     # for a covered day is hidden until IdDaa publishes it again.
-    hidden_ids: list[int] = []
     current_utc = current_time.astimezone(timezone.utc)
-    for match in matches:
-        match_id = int(match["id"])
-        kickoff = datetime.fromisoformat(str(match["match_date"]).replace("Z", "+00:00"))
-        if (
-            match_id not in seen_existing_ids
-            and match_id not in seen_ids
-            and match.get("status") in {"scheduled", "live"}
-            and kickoff > current_utc
-        ):
-            hidden_ids.append(match_id)
+    hidden_ids = _stale_fixture_ids(
+        matches,
+        seen_existing_ids=seen_existing_ids,
+        seen_ids=seen_ids,
+        current_utc=current_utc,
+    )
     if hidden_ids:
         db.update(
             "matches",
