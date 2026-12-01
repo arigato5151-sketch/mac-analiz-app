@@ -54,6 +54,7 @@ from app.components.data import (
     load_match_day,
     load_iddaa_market_labels,
     load_ai_coupon_learning_summary,
+    load_ai_coupon_history,
     load_ai_coupon_runs,
     load_recent_team_matches,
     load_fixture_lineups_for_matches,
@@ -1959,6 +1960,141 @@ def render_auto_coupon(
     )
 
 
+def render_coupon_results(teams: pd.DataFrame) -> None:
+    """Show saved AI coupon outcomes across a selectable date range."""
+    st.markdown(
+        "<section class='hero'><div class='hero-kicker'>Kupon geçmişi ve sonuçlar</div>"
+        "<h1>Kupon Sonuçları</h1><p>Maçlar tamamlandıkça kupon ve seçim sonuçları otomatik güncellenir.</p></section>",
+        unsafe_allow_html=True,
+    )
+    today = datetime.now(ISTANBUL).date()
+    default_start = date.fromordinal(max(date.min.toordinal(), today.toordinal() - 29))
+    selected_range = st.date_input(
+        "Kupon tarih aralığı",
+        value=(default_start, today),
+        format="DD.MM.YYYY",
+        key="coupon_results_date_range",
+    )
+    if not isinstance(selected_range, (tuple, list)) or len(selected_range) != 2:
+        st.info("Sonuçları görmek için başlangıç ve bitiş tarihlerini seçin.")
+        return
+    start_date, end_date = selected_range
+    if not isinstance(start_date, date) or not isinstance(end_date, date):
+        st.info("Geçerli bir tarih aralığı seçin.")
+        return
+
+    try:
+        coupons = load_ai_coupon_history(start_date, end_date)
+    except Exception as exc:
+        st.error(f"Kupon sonuçları yüklenemedi: {exc}")
+        return
+
+    labels = {
+        "pending": "Bekliyor",
+        "won": "Tuttu",
+        "lost": "Tutmadı",
+        "void": "Geçersiz",
+    }
+    variants = {
+        "low_risk": "Daha temkinli",
+        "balanced": "Dengeli",
+        "mixed": "Karma",
+    }
+    counts = {
+        status: sum(coupon.get("status") == status for coupon in coupons)
+        for status in ("won", "lost", "pending", "void")
+    }
+    metrics = st.columns(5)
+    metrics[0].metric("Toplam kupon", len(coupons))
+    metrics[1].metric("Tuttu", counts["won"])
+    metrics[2].metric("Tutmadı", counts["lost"])
+    metrics[3].metric("Bekliyor", counts["pending"])
+    metrics[4].metric("Geçersiz", counts["void"])
+
+    settled_count = counts["won"] + counts["lost"]
+    if settled_count:
+        st.caption(
+            f"Sonuçlanan kuponlarda tutma oranı: %{counts['won'] / settled_count * 100:.1f} "
+            f"({counts['won']} / {settled_count}). Geçersiz kuponlar bu orana dahil değildir."
+        )
+
+    status_filter = st.selectbox(
+        "Sonuç durumu",
+        options=["Tümü", "Bekliyor", "Tuttu", "Tutmadı", "Geçersiz"],
+        key="coupon_results_status_filter",
+    )
+    status_codes = {
+        "Bekliyor": "pending",
+        "Tuttu": "won",
+        "Tutmadı": "lost",
+        "Geçersiz": "void",
+    }
+    visible_coupons = [
+        coupon
+        for coupon in coupons
+        if status_filter == "Tümü" or coupon.get("status") == status_codes[status_filter]
+    ]
+    if not visible_coupons:
+        st.info("Bu tarih aralığı ve sonuç filtresinde kupon bulunamadı.")
+        return
+
+    team_names: dict[int, str] = {}
+    if not teams.empty and {"id", "name"}.issubset(teams.columns):
+        team_names = {
+            int(row.id): str(row.name)
+            for row in teams[["id", "name"]].itertuples(index=False)
+            if pd.notna(row.id)
+        }
+
+    for offset in range(0, len(visible_coupons), 3):
+        columns = st.columns(3)
+        for column, coupon in zip(columns, visible_coupons[offset : offset + 3]):
+            with column:
+                with st.container(border=True):
+                    status = str(coupon.get("status") or "pending")
+                    st.markdown(
+                        f"#### {variants.get(coupon.get('variant'), coupon.get('variant', 'Kupon'))}"
+                    )
+                    st.caption(
+                        f"{pd.to_datetime(coupon.get('coupon_date'), errors='coerce'):%d.%m.%Y} · "
+                        f"{labels.get(status, status)}"
+                    )
+                    selections = coupon.get("selections", [])
+                    for selection in selections:
+                        match = selection.get("match") or {}
+                        try:
+                            home_id = int(match.get("home_team_id"))
+                            away_id = int(match.get("away_team_id"))
+                        except (TypeError, ValueError):
+                            home_id = away_id = -1
+                        home = team_names.get(home_id, "Ev sahibi")
+                        away = team_names.get(away_id, "Deplasman")
+                        st.markdown(f"**{home} – {away}**")
+                        st.write(str(selection.get("market") or "Seçim bilgisi yok"))
+                        match_status = str(match.get("status") or "").casefold()
+                        if match.get("home_score") is not None and match.get("away_score") is not None:
+                            st.caption(
+                                f"Skor: {match['home_score']}–{match['away_score']} · "
+                                f"Seçim: {labels.get(selection.get('status'), selection.get('status', 'Bekliyor'))}"
+                            )
+                        elif match_status in {"cancelled", "postponed", "abandoned", "walkover"}:
+                            st.caption(f"Maç iptal edildi/ertelendi · Seçim: {labels.get(selection.get('status'), 'Geçersiz')}")
+                        else:
+                            st.caption(
+                                f"Maç sonucu bekleniyor · Seçim: "
+                                f"{labels.get(selection.get('status'), 'Bekliyor')}"
+                            )
+                        probability = selection.get("model_probability")
+                        if probability is not None:
+                            st.caption(f"Model olasılığı: %{float(probability) * 100:.1f}")
+                        st.divider()
+
+    st.caption(
+        "Kupon durumu, seçimlerin resmi maç skorlarına göre belirlenir. Tutma oranı yalnızca "
+        "sonuçlanan ve geçersiz olmayan kuponlar üzerinden hesaplanır; geçmiş sonuçlar gelecek performansı garanti etmez."
+    )
+
+
 
 
 
@@ -1987,6 +2123,7 @@ if __name__ == '__main__':
             load_completed_match_history.clear()
             load_evaluated_prediction_filter_options.clear()
             load_evaluated_prediction_results.clear()
+            load_ai_coupon_history.clear()
             load_league_match_history.clear()
             load_recent_team_matches.clear()
             load_fixture_lineups_for_matches.clear()
@@ -2001,7 +2138,13 @@ if __name__ == '__main__':
         teams, leagues = pd.DataFrame(), pd.DataFrame()
     section = st.radio(
         "Bölüm",
-        ["⚽  Maç Analizleri", "🎟️  Kupon Oluşturucu", "📊  İstatistik Arşivi", "📈  Tahmin Performansı"],
+        [
+            "⚽  Maç Analizleri",
+            "🎟️  Kupon Oluşturucu",
+            "🏁  Kupon Sonuçları",
+            "📊  İstatistik Arşivi",
+            "📈  Tahmin Performansı",
+        ],
         horizontal=True,
         label_visibility="collapsed",
     )
@@ -2021,6 +2164,8 @@ if __name__ == '__main__':
             )
         except Exception as exc:
             st.error(f"Otomatik kupon verileri hazırlanamadı: {exc}")
+    elif section == "🏁  Kupon Sonuçları":
+        render_coupon_results(teams)
     elif section == "📊  İstatistik Arşivi":
         render_archive()
     else:
