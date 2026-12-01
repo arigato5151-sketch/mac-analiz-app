@@ -1845,6 +1845,171 @@ def _validate_risk_selections(
     return validated
 
 
+def generate_ai_coupon_variants(
+    context: dict[str, Any], *, api_key: str, model: str = "gemini-3.8-flash"
+) -> list[dict[str, Any]]:
+    """Compose three coupons from cached match commentary and prevalidated picks."""
+    matches = context.get("matches")
+    if not isinstance(matches, list) or not matches:
+        raise MatchAnalysisAIError("Kupon için önceden hazırlanmış maç yorumları bulunamadı.")
+    allowed: dict[str, dict[str, Any]] = {}
+    compact_matches: list[dict[str, Any]] = []
+    for match in matches:
+        if not isinstance(match, dict):
+            continue
+        markets = match.get("markets")
+        if not isinstance(markets, list):
+            continue
+        valid_markets: list[dict[str, Any]] = []
+        for market in markets:
+            if not isinstance(market, dict):
+                continue
+            candidate_id = str(market.get("candidate_id", ""))
+            try:
+                probability = float(market.get("probability"))
+            except (TypeError, ValueError):
+                continue
+            if (
+                not candidate_id
+                or not math.isfinite(probability)
+                or not 0 < probability < 1
+                or candidate_id in allowed
+            ):
+                continue
+            normalized = {
+                "candidate_id": candidate_id,
+                "match_id": int(match["match_id"]),
+                "match": str(match.get("match", ""))[:180],
+                "market": str(market.get("market", ""))[:120],
+                "market_family": str(market.get("market_family", ""))[:40],
+                "probability": probability,
+                "reason": str(market.get("reason", ""))[:300],
+                "settlement": market.get("settlement"),
+                "profiles": [
+                    str(profile)
+                    for profile in market.get("profiles", [])
+                    if profile in {"low", "medium"}
+                ],
+            }
+            allowed[candidate_id] = normalized
+            valid_markets.append({key: value for key, value in normalized.items() if key != "settlement"})
+        if valid_markets:
+            compact_matches.append(
+                {
+                    "match_id": int(match["match_id"]),
+                    "match": str(match.get("match", ""))[:180],
+                    "kickoff": str(match.get("kickoff", ""))[:40],
+                    # This is already saved commentary; the prompt forbids rewriting it.
+                    "existing_commentary": str(match.get("commentary", ""))[:1800],
+                    "available_ai_and_model_selections": valid_markets,
+                }
+            )
+    if len(allowed) < int(context.get("requested_legs", 2)):
+        raise MatchAnalysisAIError("İstenen kupon sayısına yetecek doğrulanmış seçim yok.")
+
+    request_context = {
+        "coupon_date": str(context.get("coupon_date", "")),
+        "requested_legs": int(context.get("requested_legs", 5)),
+        "matches": compact_matches,
+        "historical_coupon_performance": context.get("historical_performance") or [],
+    }
+    instructions = (
+        "Yalnızca bu JSON içindeki önceden hazırlanmış maç yorumlarını, seçimleri ve geçmiş kupon "
+        "performans özetini kullan. Mevcut maç yorumlarını yeniden yazma veya değiştirme; bunları "
+        "yalnızca maçları ve seçim gerekçelerini karşılaştırmak için oku. Haber, sakatlık, oran, "
+        "oyuncu ya da yeni olasılık uydurma. Sadece available_ai_and_model_selections listesindeki "
+        "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam üç farklı kupon "
+        "üret: variant değerleri low_risk, balanced, mixed olsun. Her kupon tam requested_legs "
+        "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
+        "kombinasyonları birbirinden farklı olsun. low_risk seçimlerinde öncelikle >=0.60 olasılıklı "
+        "adayları, balanced seçimlerinde 0.30-0.72 aralığını, mixed seçiminde iki grubu birlikte "
+        "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
+        "seçime mevcut yorum ve model olasılığına dayalı kısa reason ver; kesinlik veya kazanç "
+        "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"low_risk\","
+        "\"picks\":[{\"candidate_id\":\"...\",\"reason\":\"...\"}]}, ...]}"
+    )
+    raw = generate_match_analysis(
+        request_context,
+        api_key=api_key,
+        model=model,
+        instructions_override=instructions,
+        json_mode=True,
+        max_output_tokens=4096,
+        request_timeout_seconds=30,
+    )
+    try:
+        payload_text = raw.strip()
+        if payload_text.startswith("```"):
+            payload_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", payload_text, flags=re.IGNORECASE)
+        payload = json.loads(payload_text)
+    except ValueError as exc:
+        raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini JSON olarak döndürmedi.") from exc
+
+    coupons = payload.get("coupons") if isinstance(payload, dict) else None
+    if not isinstance(coupons, list) or len(coupons) != 3:
+        raise MatchAnalysisAIError("Yapay zekâ üç geçerli kupon alternatifi oluşturmadı.")
+    expected_variants = {"low_risk", "balanced", "mixed"}
+    variants: set[str] = set()
+    signatures: set[tuple[str, ...]] = set()
+    validated: list[dict[str, Any]] = []
+    requested_legs = int(context.get("requested_legs", 5))
+    for coupon in coupons:
+        if not isinstance(coupon, dict):
+            continue
+        variant = str(coupon.get("variant", "")).strip()
+        picks = coupon.get("picks")
+        if variant not in expected_variants or variant in variants or not isinstance(picks, list):
+            continue
+        validated_picks: list[dict[str, Any]] = []
+        used_candidates: set[str] = set()
+        used_matches: set[int] = set()
+        for pick in picks:
+            if not isinstance(pick, dict):
+                continue
+            candidate_id = str(pick.get("candidate_id", "")).strip()
+            candidate = allowed.get(candidate_id)
+            reason = str(pick.get("reason", "")).strip()
+            if (
+                candidate is None
+                or candidate_id in used_candidates
+                or candidate["match_id"] in used_matches
+                or not reason
+            ):
+                continue
+            probability = float(candidate["probability"])
+            profiles = candidate.get("profiles", [])
+            if variant == "low_risk" and "low" not in profiles:
+                continue
+            if variant == "balanced" and "medium" not in profiles:
+                continue
+            if variant == "low_risk" and probability < 0.60:
+                continue
+            if variant == "balanced" and not 0.30 <= probability <= 0.72:
+                continue
+            validated_picks.append(
+                candidate
+                | {
+                    "ai_reason": reason[:300],
+                    "status": "pending",
+                }
+            )
+            used_candidates.add(candidate_id)
+            used_matches.add(candidate["match_id"])
+        if len(validated_picks) != requested_legs:
+            continue
+        signature = tuple(sorted(used_candidates))
+        if signature in signatures:
+            continue
+        signatures.add(signature)
+        variants.add(variant)
+        validated.append({"variant": variant, "picks": validated_picks})
+    if variants != expected_variants or len(validated) != 3:
+        raise MatchAnalysisAIError(
+            "Yapay zekâ geçersiz veya birbirini tekrar eden kupon döndürdü; kayıt yapılmadı."
+        )
+    return validated
+
+
 def _market_family(market: str) -> str:
     label = market.casefold()
     if label.startswith("tam skor"):

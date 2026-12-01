@@ -87,6 +87,11 @@ korunur, eksik AI yorumları Actions çalışma günlüğünde raporlanır.
   uygulama fikstürlerine eşleştirilir; bulunan oranlar geçmişe eklenir.
 - Gece iş akışı yaklaşan maçların Poisson tahminlerini önbelleğe yazar; AI
   yorumlarını yalnızca İstanbul takvim günündeki maçlar için üretir.
+- Kupon ekranı, seçilen gündeki önceden kaydedilmiş AI maç yorumlarından tek
+  istekle temkinli, dengeli ve karma üç kupon üretir. Kuponlar kaydedilir;
+  tamamlanan maçların sonuçları günlük sonuç eşitlemesinde otomatik hesaplanır.
+- Yeterli kupon/market örneği biriktiğinde toplu tutma oranı sonraki AI kupon
+  isteğine değerlendirme bağlamı olarak verilir; model ağırlıkları otomatik eğitilmez.
 - Oranlar AI yorumu yazıldıktan sonra değişmişse yorum görünmeye devam eder.
   İlgili AI seçimleri, eski oranlara dayandığı uyarısıyla gösterilir.
 - Eşleşmeyen hedef maç varsa çekim kısmi başarısızlık koduyla biter ve görev
