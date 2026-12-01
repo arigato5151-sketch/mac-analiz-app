@@ -59,6 +59,7 @@ from app.components.data import (
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 # Bump this when forecast logic or the persisted analysis JSON contract changes.
 ANALYSIS_MODEL_VERSION = "form_poisson_ai_v20"
+XG_SHADOW_MODEL_VERSION = f"{ANALYSIS_MODEL_VERSION}_xg_shadow_v1"
 NON_PLAYABLE_MATCH_STATUSES = {"postponed", "cancelled", "unlisted"}
 
 if __name__ == "__main__":
