@@ -5,6 +5,12 @@ geçmiş maç verilerini ve Poisson tabanlı maç tahminlerini gösterir. Tahmin
 önceden hazırlanmış yapay zekâ yorumları Supabase önbelleğinden yüklenir; maç
 kartını açarken AI isteği beklenmez.
 
+Liglerin yanında İngiltere FA/EFL Kupaları, İspanya Copa del Rey, İtalya Coppa
+Italia, Almanya DFB-Pokal, Türkiye Kupası, Hollanda KNVB Beker ve Belçika Kupası
+ayrı organizasyonlar olarak izlenir. Fransa Kupası, Taça de Portugal ve Scottish
+FA Cup fikstürleri API-Football'dan alınır; IdDaa futbol kataloğunda bulunmadıkları
+için bu üç organizasyonda IdDaa oranı beklenmez.
+
 Gece iş akışı tüm yakın tarihli maçların tahminlerini önbelleğe alır, ancak AI
 yorumlarını yalnızca Türkiye saatine göre o gün oynanacak maçlar için üretir.
 Diğer günlerin tahminleri kullanılabilir; bu maçların AI yorumları günlük AI
@@ -73,6 +79,10 @@ korunur, eksik AI yorumları Actions çalışma günlüğünde raporlanır.
 
 - API-Football fikstürleri, tamamlanan maç sonuçlarını ve desteklenen maç
   istatistiklerini sağlar.
+- Bütün yerel kupa fikstürleri API-Football'dan önümüzdeki yedi gün için alınır;
+  IdDaa bülteni desteklediği maçları ve oranları bu fikstürlerle eşleştirir.
+- IdDaa oranları yalnızca IdDaa futbol kataloğunda doğrulanan kupa maçlarında
+  bulunur. Kaynağın kapsamadığı kupalara oran eklenmez.
 - IdDaa günlük bültenindeki maçlar lig, takım adları ve başlama saatiyle
   uygulama fikstürlerine eşleştirilir; bulunan oranlar geçmişe eklenir.
 - Gece iş akışı yaklaşan maçların Poisson tahminlerini önbelleğe yazar; AI

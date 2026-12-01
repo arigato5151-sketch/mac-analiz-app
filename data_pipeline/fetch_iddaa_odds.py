@@ -52,6 +52,15 @@ IDDAA_COMPETITION_REFS: dict[int, int] = {
     218: 29,  # Austrian Bundesliga
     197: 127,  # Greek Super League
     207: 1060,  # Switzerland Super League (current IdDaa catalogue reference)
+    # Domestic cups verified in IdDaa's football competition catalogue.
+    45: 56156,  # England FA Cup
+    48: 17,  # England EFL Cup
+    143: 150,  # Spain Copa del Rey
+    137: 35,  # Italy Coppa Italia
+    81: 43,  # Germany DFB-Pokal
+    206: 63,  # Türkiye Kupası
+    90: 121,  # Netherlands KNVB Beker
+    147: 58091,  # Belgium Cup
 }
 # IdDaa's catalogue occasionally stops exposing API-Football refs in `cref`
 # and instead publishes its own competition ID. Keep these explicit mappings
@@ -66,6 +75,14 @@ IDDAA_COMPETITION_IDS: dict[int, int] = {
     78: 45,  # German Bundesliga
     262: 37,  # Mexican Liga MX (Apertura)
     235: 62,  # Russian Premier League
+    45: 56156,  # England FA Cup
+    48: 151,  # England EFL Cup
+    143: 622,  # Spain Copa del Rey
+    137: 605,  # Italy Coppa Italia
+    81: 130,  # Germany DFB-Pokal
+    206: 1983,  # Türkiye Kupası
+    90: 1862,  # Netherlands KNVB Beker
+    147: 58091,  # Belgium Cup
 }
 REQUIRED_IDDAA_LEAGUES = set(IDDAA_COMPETITION_REFS) | {3, 848}
 

@@ -119,7 +119,9 @@ def test_main_prints_machine_readable_partial_summary(monkeypatch, capsys) -> No
     monkeypatch.setattr(fetch_fixtures, "ApiFootballClient", lambda _: api)
     monkeypatch.setattr(fetch_fixtures, "SupabaseRestClient", lambda *_: db)
     monkeypatch.setattr(fetch_fixtures, "datetime", Mock(now=lambda _: datetime(2026, 10, 1)))
-    monkeypatch.setattr("sys.argv", ["fetch_fixtures", "--days", "3"])
+    monkeypatch.setattr(
+        "sys.argv", ["fetch_fixtures", "--days", "3", "--league-ids", "39"]
+    )
 
     fetch_fixtures.main()
 

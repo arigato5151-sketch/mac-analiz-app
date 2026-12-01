@@ -59,6 +59,15 @@ için oranı olmayan maç sayısını ve en son kayıt zamanını gösterir; ger
 IdDaa kataloğunda bulunmayan ligler için oran gelmemesi kaynak kapsamı olabilir;
 bu durum takım adı alias'ı eklemekle çözülmez.
 
+İzlenen yerel kupa organizasyonları İngiltere FA Cup ve EFL Cup, İspanya Copa
+del Rey, İtalya Coppa Italia, Almanya DFB-Pokal, Türkiye Kupası, Hollanda KNVB
+Beker ve Belçika Kupasıdır. Eşlemeler API-Football ve IdDaa kataloglarındaki
+organizasyon kimliklerine dayanır. Tüm yerel kupa fikstürleri API-Football'dan
+yedi günlük ufukla alınır; IdDaa bülteni desteklediği maçları ve oranları bu
+fikstürlerle eşleştirir. Fransa Kupası, Taça de Portugal ve Scottish FA Cup
+IdDaa futbol kataloğunda bulunmadığından bu üç organizasyonda IdDaa oranı
+beklenmez.
+
 HTTP süre günlükleri istek parametrelerini, yanıt gövdelerini veya kimlik bilgilerini
 yazmaz. Supabase kayıtlarında yöntem, tablo, süre ve dönen satır sayısı; API-Football
 iş özetlerinde mantıksal istek/hata sayısı ve son istek süresi görünür. HTTP

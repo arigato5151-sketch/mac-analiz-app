@@ -33,6 +33,11 @@ try {
     }
     else {
         if (-not $OddsRefreshOnly) {
+            Write-Host "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')] START Sync cup fixtures using API-Football IDs for seven days"
+            & $Python -m data_pipeline.fetch_fixtures --days 7 --league-ids 45 48 143 137 81 206 90 147 66 96 181
+            if ($LASTEXITCODE -ne 0) { throw "API-Football fixture sync failed with exit code $LASTEXITCODE" }
+            Write-Host "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')] DONE  Sync cup fixtures using API-Football IDs for seven days"
+
             Write-Host "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')] START Refresh fixtures from IdDaa bulletin"
             & $Python -m data_pipeline.fetch_iddaa_fixtures
             if ($LASTEXITCODE -ne 0) { throw "Fixture refresh failed with exit code $LASTEXITCODE" }
