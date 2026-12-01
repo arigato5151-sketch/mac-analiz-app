@@ -106,9 +106,13 @@ def poisson_probabilities(mean: float, max_goals: int = 12) -> list[float]:
     return [probability / total for probability in probabilities]
 
 def _expected_goal_means(
-    row: dict[str, Any], history: pd.DataFrame, recent_form_prior: float
+    row: dict[str, Any],
+    history: pd.DataFrame,
+    recent_form_prior: float,
+    *,
+    use_xg: bool = False,
 ) -> tuple[float, float] | None:
-    """Estimate goal means using only matches completed before this kickoff."""
+    """Estimate baseline or xG-shadow goal means from pre-kickoff matches."""
     kickoff = row["kickoff"]
     if history.empty or pd.isna(kickoff):
         return None
@@ -121,34 +125,82 @@ def _expected_goal_means(
     ]
     if len(league_matches) < 10:
         return None
-    home_mean = float(league_matches["home_score"].mean())
-    away_mean = float(league_matches["away_score"].mean())
+    if use_xg:
+        if not {"home_xg", "away_xg"}.issubset(league_matches.columns):
+            return None
+        xg_matches = league_matches.loc[
+            league_matches["match_date"] >= kickoff - pd.Timedelta(days=730)
+        ].copy()
+        for column in ("home_xg", "away_xg"):
+            xg_matches[column] = pd.to_numeric(xg_matches[column], errors="coerce")
+        valid_xg = (
+            xg_matches["home_xg"].between(0, 10)
+            & xg_matches["away_xg"].between(0, 10)
+        )
+        xg_matches = xg_matches.loc[valid_xg]
+        if len(xg_matches) < 30:
+            return None
+        home_mean = float(xg_matches["home_xg"].mean())
+        away_mean = float(xg_matches["away_xg"].mean())
+    else:
+        home_mean = float(league_matches["home_score"].mean())
+        away_mean = float(league_matches["away_score"].mean())
     baseline = (home_mean + away_mean) / 2
     if baseline <= 0:
         return None
 
     def strengths(recent: pd.DataFrame, team_id: Any) -> tuple[float, float]:
         if recent.empty:
-            return 1.0, 1.0
+            return (1.0, 1.0) if not use_xg else (0.0, 0.0)
         team = int(team_id)
         home_mask = recent["home_team_id"] == team
-        goals_for = [
-            int(match["home_score"] if home else match["away_score"])
-            for match, home in zip(recent.to_dict("records"), home_mask)
-        ]
-        goals_against = [
-            int(match["away_score"] if home else match["home_score"])
-            for match, home in zip(recent.to_dict("records"), home_mask)
-        ]
-        shrink = len(recent) / (len(recent) + recent_form_prior)
-        attack = 1 + shrink * (sum(goals_for) / len(goals_for) / baseline - 1)
-        defense_weakness = 1 + shrink * (sum(goals_against) / len(goals_against) / baseline - 1)
+        records = recent.to_dict("records")
+        if use_xg:
+            xg_for: list[float] = []
+            xg_against: list[float] = []
+            for match, home in zip(records, home_mask):
+                try:
+                    scored_xg = float(match["home_xg"] if home else match["away_xg"])
+                    conceded_xg = float(match["away_xg"] if home else match["home_xg"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if (
+                    math.isfinite(scored_xg)
+                    and math.isfinite(conceded_xg)
+                    and 0 <= scored_xg <= 10
+                    and 0 <= conceded_xg <= 10
+                ):
+                    xg_for.append(scored_xg)
+                    xg_against.append(conceded_xg)
+            if len(xg_for) < 3:
+                return 0.0, 0.0
+            offense_values, defense_values = xg_for, xg_against
+            sample_size = len(xg_for)
+        else:
+            offense_values = [
+                int(match["home_score"] if home else match["away_score"])
+                for match, home in zip(records, home_mask)
+            ]
+            defense_values = [
+                int(match["away_score"] if home else match["home_score"])
+                for match, home in zip(records, home_mask)
+            ]
+            sample_size = len(recent)
+        shrink = sample_size / (sample_size + recent_form_prior)
+        attack = 1 + shrink * (
+            sum(offense_values) / len(offense_values) / baseline - 1
+        )
+        defense_weakness = 1 + shrink * (
+            sum(defense_values) / len(defense_values) / baseline - 1
+        )
         return max(0.25, attack), max(0.25, defense_weakness)
 
     home_recent = team_recent_matches(history, row["home_team_id"], kickoff, league_id)
     away_recent = team_recent_matches(history, row["away_team_id"], kickoff, league_id)
     home_attack, home_defense = strengths(home_recent, row["home_team_id"])
     away_attack, away_defense = strengths(away_recent, row["away_team_id"])
+    if use_xg and (home_attack == 0 or away_attack == 0):
+        return None
     return (
         home_mean * math.sqrt(home_attack * away_defense),
         away_mean * math.sqrt(away_attack * home_defense),
@@ -551,8 +603,10 @@ def model_match_forecast(
     row: dict[str, Any],
     history: pd.DataFrame,
     recent_form_tuning: dict[str, Any] | None = None,
+    *,
+    use_xg: bool = False,
 ) -> dict[str, Any] | None:
-    """Fit a simple independent Poisson goals model from pre-match league history."""
+    """Fit the baseline or xG-shadow independent Poisson model from prior history."""
     kickoff = row["kickoff"]
     if history.empty or pd.isna(kickoff):
         return None
@@ -567,7 +621,9 @@ def model_match_forecast(
         return None
     tuning = recent_form_tuning or tune_recent_form_prior(league_matches)
     recent_form_prior = float(tuning["prior"])
-    means = _expected_goal_means(row, history, recent_form_prior)
+    means = _expected_goal_means(
+        row, history, recent_form_prior, use_xg=use_xg
+    )
     if means is None:
         return None
     expected_home, expected_away = means

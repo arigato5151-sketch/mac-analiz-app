@@ -14,9 +14,10 @@ import pandas as pd
 
 from app.main import (
     ANALYSIS_MODEL_VERSION,
+    XG_SHADOW_MODEL_VERSION,
     build_precomputed_match_analysis,
 )
-from app.forecast import tune_recent_form_prior
+from app.forecast import model_match_forecast, tune_recent_form_prior
 from app.market_mapping import iddaa_fair_probabilities
 from app.ai_match_analysis import (
     MatchAnalysisAIError,
@@ -540,23 +541,34 @@ def collect_match_analysis_cache(
             lead_minutes = (match_date - pd.Timestamp(reference)).total_seconds() / 60
             if lead_minutes > 0:
                 quote = latest_odds.get(match_id)
-                forecast_snapshots.append({
-                    "match_id": match_id,
-                    "model_version": ANALYSIS_MODEL_VERSION,
-                    "horizon_key": _forecast_horizon_key(lead_minutes),
-                    "captured_at": reference.isoformat(),
-                    "kickoff_at": match_date.isoformat(),
-                    "lead_minutes": lead_minutes,
-                    "prob_home_win": float(forecast["home_win"]),
-                    "prob_draw": float(forecast["draw"]),
-                    "prob_away_win": float(forecast["away_win"]),
-                    "prob_over_2_5": float(forecast["over_2_5"]),
-                    "prob_btts": float(forecast["btts"]),
-                    "iddaa_market_probabilities": iddaa_fair_probabilities(
-                        quote.get("odds") if quote else None
-                    ),
-                    "odds_captured_at": quote.get("captured_at") if quote else None,
-                })
+                candidate_forecasts = [(ANALYSIS_MODEL_VERSION, forecast)]
+                xg_forecast = model_match_forecast(
+                    row,
+                    histories[league_id],
+                    tuning_by_league[league_id],
+                    use_xg=True,
+                )
+                if isinstance(xg_forecast, dict):
+                    candidate_forecasts.append((XG_SHADOW_MODEL_VERSION, xg_forecast))
+                iddaa_probabilities = iddaa_fair_probabilities(
+                    quote.get("odds") if quote else None
+                )
+                for candidate_version, candidate_forecast in candidate_forecasts:
+                    forecast_snapshots.append({
+                        "match_id": match_id,
+                        "model_version": candidate_version,
+                        "horizon_key": _forecast_horizon_key(lead_minutes),
+                        "captured_at": reference.isoformat(),
+                        "kickoff_at": match_date.isoformat(),
+                        "lead_minutes": lead_minutes,
+                        "prob_home_win": float(candidate_forecast["home_win"]),
+                        "prob_draw": float(candidate_forecast["draw"]),
+                        "prob_away_win": float(candidate_forecast["away_win"]),
+                        "prob_over_2_5": float(candidate_forecast["over_2_5"]),
+                        "prob_btts": float(candidate_forecast["btts"]),
+                        "iddaa_market_probabilities": iddaa_probabilities,
+                        "odds_captured_at": quote.get("captured_at") if quote else None,
+                    })
         is_daily_fixture = match_date.tz_convert(ISTANBUL).date() == daily_fixture_date
         if analysis.get("forecast") and is_daily_fixture:
             daily_fixture_count += 1

@@ -554,7 +554,7 @@ def render_performance() -> None:
         shadow_records = load_forecast_evaluation_results(
             start_day,
             end_day,
-            model_version=(version_filter if version_filter != "Tüm sürümler" else None),
+            model_version=None,
             league_ids=selected_league_ids,
         )
     except Exception as exc:
@@ -563,11 +563,40 @@ def render_performance() -> None:
     if not shadow_records:
         st.info("Gölge değerlendirme kayıtları, yeni zaman damgalı tahminler maçları tamamlandıktan sonra burada görünür.")
         return
+    shadow_model_versions = sorted(
+        {str(row.get("model_version")) for row in shadow_records if row.get("model_version")}
+    )
+    if not shadow_model_versions:
+        st.info("Gölge tahmin kayıtlarında model sürümü bulunamadı.")
+        return
+
+    def _shadow_model_label(version: str) -> str:
+        if version.endswith("_xg_shadow_v1"):
+            return "xG gölge adayı · v1"
+        if version == "form_poisson_ai_v20":
+            return "Üretim Poisson modeli · kontrol"
+        return version
+
+    selected_shadow_version = st.selectbox(
+        "Gölge model sürümü",
+        options=shadow_model_versions,
+        format_func=_shadow_model_label,
+        key="shadow_evaluation_model_version",
+    )
+    shadow_records = [
+        row for row in shadow_records
+        if str(row.get("model_version")) == selected_shadow_version
+    ]
     shadow_matches = len({int(row["match_id"]) for row in shadow_records if row.get("match_id") is not None})
     st.caption(
         f"{len(shadow_records):,} ufuk kaydı · {shadow_matches:,} maç. Her maç ve ufuk için en son gölge tahmin saklanır. "
         "Oranlar tahmin anında veya öncesinde yakalanmış kayıtla eşleşir; sonradan oluşan oranlar kullanılmaz."
     )
+    if selected_shadow_version.endswith("_xg_shadow_v1"):
+        st.caption(
+            "xG adayı, ligde en az 30 eşleşmiş xG kaydı ve iki takımın son beş maçında en az üç xG kaydı varsa üretilir. "
+            "Bu sürüm canlı maç tahminini değiştirmez."
+        )
     shadow_segments = segmented_core_market_rows(shadow_records)
     shadow_tabs = st.tabs(["Lig · gölge", "Sezon · gölge", "Ufuk · gölge"])
     for tab, key in zip(shadow_tabs, ("Lig", "Sezon", "Tahmin ufku")):
