@@ -199,9 +199,19 @@ def main() -> None:
         default=UPCOMING_HORIZON_DAYS,
         help="Days including today",
     )
+    parser.add_argument(
+        "--league-ids",
+        type=int,
+        nargs="+",
+        help="Optional API-Football league IDs to sync instead of all tracked competitions",
+    )
     args = parser.parse_args()
     if args.days < 1 or args.days > 14:
         parser.error("--days must be between 1 and 14")
+    selected_league_ids = tuple(args.league_ids) if args.league_ids else TRACKED_LEAGUE_IDS
+    unknown_league_ids = sorted(set(selected_league_ids) - LEAGUES_BY_ID.keys())
+    if unknown_league_ids:
+        parser.error(f"unknown tracked league ID(s): {unknown_league_ids}")
 
     settings = get_settings()
     api = ApiFootballClient(settings.api_football_key)
@@ -210,7 +220,11 @@ def main() -> None:
     )
     today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
     summary = sync_fixtures(
-        api, db, start_date=today, end_date=today + timedelta(days=args.days - 1)
+        api,
+        db,
+        start_date=today,
+        end_date=today + timedelta(days=args.days - 1),
+        league_ids=selected_league_ids,
     )
     diagnostics = api.diagnostics()
     print(json.dumps({"sync": asdict(summary), "api": diagnostics}, sort_keys=True), flush=True)

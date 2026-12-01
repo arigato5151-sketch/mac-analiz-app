@@ -63,6 +63,14 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python -m db.verify_acl
+      - name: Tüm kupa fikstürlerini API-Football kimlikleriyle eşitle
+        id: refresh_api_fixtures
+        if: inputs.ai_only != true
+        env:
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python -m data_pipeline.fetch_fixtures --days 7 --league-ids 45 48 143 137 81 206 90 147 66 96 181
       - name: IdDaa fikstürlerini yenile
         id: refresh_fixtures
         if: inputs.ai_only != true

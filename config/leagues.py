@@ -42,6 +42,20 @@ TRACKED_LEAGUES: tuple[LeagueConfig, ...] = (
     LeagueConfig(141, "Segunda División", "Spain", 2026),
     LeagueConfig(62, "Ligue 2", "France", 2026),
     LeagueConfig(197, "Super League 1", "Greece", 2026),
+    # Domestic cups are independent competitions and keep separate histories.
+    LeagueConfig(45, "FA Cup", "England", 2026),
+    LeagueConfig(48, "EFL Cup", "England", 2026),
+    LeagueConfig(143, "Copa del Rey", "Spain", 2026),
+    LeagueConfig(137, "Coppa Italia", "Italy", 2026),
+    LeagueConfig(81, "DFB-Pokal", "Germany", 2026),
+    LeagueConfig(206, "Türkiye Kupası", "Turkey", 2026),
+    LeagueConfig(90, "KNVB Beker", "Netherlands", 2026),
+    LeagueConfig(147, "Belgian Cup", "Belgium", 2026),
+    # API-Football-only fixture coverage: these cups are absent from IdDaa's
+    # football competition catalogue and therefore have no IdDaa odds mapping.
+    LeagueConfig(66, "Coupe de France", "France", 2026),
+    LeagueConfig(96, "Taça de Portugal", "Portugal", 2026),
+    LeagueConfig(181, "Scottish FA Cup", "Scotland", 2026),
     LeagueConfig(13, "CONMEBOL Libertadores", "World", 2026),
     # National-team competitions. API-Football exposes these through the
     # same fixtures endpoint as club competitions, so they can share the
