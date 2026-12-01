@@ -130,6 +130,62 @@ def load_ai_coupon_runs(coupon_date: date) -> list[dict[str, Any]]:
     return [row | {"selections": by_coupon.get(int(row["id"]), [])} for row in runs]
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def load_ai_coupon_history(start_date: date, end_date: date) -> list[dict[str, Any]]:
+    """Load saved coupons, selections, and final fixture scores for a date range."""
+    if end_date < start_date:
+        raise ValueError("Bitiş tarihi başlangıç tarihinden önce olamaz.")
+
+    db = get_db()
+    runs = db.select_all(
+        "ai_coupon_runs",
+        columns="id,coupon_date,variant,ai_model,status,created_at,settled_at",
+        filters={
+            "coupon_date": f"gte.{start_date.isoformat()}",
+            "and": f"(coupon_date.lte.{end_date.isoformat()})",
+        },
+        order="coupon_date.desc,created_at.desc,id.desc",
+    )
+    run_ids = [int(row["id"]) for row in runs if row.get("id") is not None]
+    selections: list[dict[str, Any]] = []
+    for offset in range(0, len(run_ids), 100):
+        chunk = run_ids[offset : offset + 100]
+        if chunk:
+            selections.extend(
+                db.select_all(
+                    "ai_coupon_selections",
+                    columns=(
+                        "id,coupon_id,match_id,market,model_probability,ai_reason,status,settled_at"
+                    ),
+                    filters={"coupon_id": f"in.({','.join(map(str, chunk))})"},
+                    order="coupon_id.asc,id.asc",
+                )
+            )
+
+    match_ids = sorted(
+        {int(row["match_id"]) for row in selections if row.get("match_id") is not None}
+    )
+    matches: dict[int, dict[str, Any]] = {}
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        if chunk:
+            rows = db.select_all(
+                "matches",
+                columns="id,match_date,status,home_score,away_score,home_team_id,away_team_id",
+                filters={"id": f"in.({','.join(map(str, chunk))})"},
+                order="id.asc",
+            )
+            matches.update({int(row["id"]): row for row in rows})
+
+    by_coupon: dict[int, list[dict[str, Any]]] = {}
+    for selection in selections:
+        match = matches.get(int(selection["match_id"]), {})
+        by_coupon.setdefault(int(selection["coupon_id"]), []).append(
+            selection | {"match": match}
+        )
+    return [row | {"selections": by_coupon.get(int(row["id"]), [])} for row in runs]
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def load_ai_coupon_learning_summary() -> list[dict[str, Any]]:
     """Load aggregate settled coupon outcomes used to guide future variants."""

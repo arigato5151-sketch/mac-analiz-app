@@ -41,9 +41,7 @@ def settle_pending_ai_coupons(
             selections.extend(
                 db.select_all(
                     "ai_coupon_selections",
-                    columns=(
-                        "id,coupon_id,match_id,settlement,status"
-                    ),
+                    columns="id,coupon_id,match_id,market,settlement,status",
                     filters={"coupon_id": f"in.({','.join(map(str, chunk))})"},
                     order="coupon_id.asc,id.asc",
                 )
@@ -97,13 +95,15 @@ def settle_pending_ai_coupons(
             except (KeyError, TypeError, ValueError):
                 settlement = None
             else:
-                settlement = describe_coupon_market(
-                    str(selection.get("market", "")),
-                    home_name=team_names.get(home_team_id, ""),
-                    away_name=team_names.get(away_team_id, ""),
-                    home_team_id=home_team_id,
-                    away_team_id=away_team_id,
-                )
+                settlement = selection.get("settlement")
+                if not isinstance(settlement, dict):
+                    settlement = describe_coupon_market(
+                        str(selection.get("market", "")),
+                        home_name=team_names.get(home_team_id, ""),
+                        away_name=team_names.get(away_team_id, ""),
+                        home_team_id=home_team_id,
+                        away_team_id=away_team_id,
+                    )
             selection_for_settlement = selection | {"settlement": settlement}
             result = (
                 settle_coupon_selection(selection_for_settlement, match)
