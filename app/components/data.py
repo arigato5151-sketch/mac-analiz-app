@@ -73,6 +73,73 @@ def submit_ai_analysis_feedback(
         )
 
 
+def submit_ai_coupon_runs(
+    *,
+    request_id: str,
+    session_id: str,
+    coupon_date: date,
+    ai_model: str,
+    coupons: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Persist three validated AI coupons through the bounded public RPC."""
+    rows = get_db().rpc(
+        "create_ai_coupon_runs",
+        {
+            "p_request_id": request_id,
+            "p_session_id": session_id,
+            "p_coupon_date": coupon_date.isoformat(),
+            "p_ai_model": ai_model,
+            "p_coupons": coupons,
+        },
+    )
+    if len(rows) != 3:
+        raise DatabaseError("AI kupon kayıtları eksik veya tutarsız döndü.")
+    return rows
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_ai_coupon_runs(coupon_date: date) -> list[dict[str, Any]]:
+    """Load saved coupon cards and their settled selections for one day."""
+    db = get_db()
+    runs = db.select(
+        "ai_coupon_runs",
+        columns="id,coupon_date,variant,ai_model,status,created_at,settled_at",
+        filters={"coupon_date": f"eq.{coupon_date.isoformat()}"},
+        limit=100,
+        order="created_at.desc,id.desc",
+    )
+    run_ids = [int(row["id"]) for row in runs if row.get("id") is not None]
+    selections: list[dict[str, Any]] = []
+    for offset in range(0, len(run_ids), 100):
+        chunk = run_ids[offset : offset + 100]
+        if chunk:
+            selections.extend(
+                db.select_all(
+                    "ai_coupon_selections",
+                    columns=(
+                        "id,coupon_id,match_id,market,market_family,model_probability,"
+                        "source_reason,ai_reason,settlement,status,settled_at"
+                    ),
+                    filters={"coupon_id": f"in.({','.join(map(str, chunk))})"},
+                    order="coupon_id.asc,id.asc",
+                )
+            )
+    by_coupon: dict[int, list[dict[str, Any]]] = {}
+    for selection in selections:
+        by_coupon.setdefault(int(selection["coupon_id"]), []).append(selection)
+    return [row | {"selections": by_coupon.get(int(row["id"]), [])} for row in runs]
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def load_ai_coupon_learning_summary() -> list[dict[str, Any]]:
+    """Load aggregate settled coupon outcomes used to guide future variants."""
+    return get_db().select_all(
+        "ai_coupon_learning_summary",
+        columns="dimension_type,dimension_key,settled_count,won_count,lost_count,win_rate",
+        order="dimension_type.asc,dimension_key.asc",
+    )
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def load_fixture_lineups_for_matches(
     match_ids: tuple[int, ...],

@@ -40,20 +40,27 @@ from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
     confirmed_lineup_context,
+    generate_ai_coupon_variants,
+    iddaa_odds_revision,
     previous_lineup_context,
     previous_match_ids_for_fixture,
 )
+from app.coupon_results import coupon_market_family, describe_coupon_market
+from config.settings import get_optional_setting
 from app.components.data import (
     get_db,
     load_league_match_history,
     load_match_statistics_check_times,
     load_match_day,
     load_iddaa_market_labels,
+    load_ai_coupon_learning_summary,
+    load_ai_coupon_runs,
     load_recent_team_matches,
     load_fixture_lineups_for_matches,
     load_previous_team_match_history,
     load_reference_catalog,
     submit_ai_analysis_feedback,
+    submit_ai_coupon_runs,
 )
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
@@ -1650,133 +1657,306 @@ def render_auto_coupon(
     analyses_data: list[dict[str, Any]],
     teams: pd.DataFrame,
     selected_day: date,
+    quotes_data: list[dict[str, Any]] | None = None,
 ) -> None:
-    """Generate a sample coupon from the selected day's pre-match model forecasts."""
+    """Generate and render saved AI coupon variants from cached match analysis."""
     st.markdown(
-        "<section class='hero'><div class='hero-kicker'>Model olasılıklarına göre otomatik seçim</div>"
-        "<h1>Otomatik Kupon Oluşturucu</h1><p>Tahmin profilini ve maç sayısını seç; sistem farklı market türlerinden uygun seçimleri sıralasın.</p></section>",
+        "<section class='hero'><div class='hero-kicker'>Kayıtlı maç yorumları ve model seçimleri</div>"
+        "<h1>Yapay Zekâ Kuponları</h1><p>Mevcut maç yorumlarını inceleyen yapay zekâ üç alternatif hazırlar; kuponlar kaydedilir ve maç sonuçlandıkça değerlendirilir.</p></section>",
         unsafe_allow_html=True,
     )
-    st.info("Bu bölüm model olasılıklarına göre örnek seçim listesi üretir; bahis sitesine bağlanmaz, gerçek oran veya kazanç vaadi içermez.")
-    matches = pd.DataFrame(matches_data)
-    if matches.empty:
-        st.info(f"{selected_day:%d.%m.%Y} için fikstür bulunamadı.")
-        return
-
-    team_names = dict(zip(teams.get("id", []), teams.get("name", []))) if not teams.empty else {}
-    matches["home_name"] = matches["home_team_id"].map(team_names).fillna("Ev sahibi")
-    matches["away_name"] = matches["away_team_id"].map(team_names).fillna("Deplasman")
-    matches["kickoff"] = pd.to_datetime(matches["match_date"], utc=True, errors="coerce").dt.tz_convert(ISTANBUL)
-    now = pd.Timestamp.now(tz=ISTANBUL)
-    status_done = matches["status"].fillna("").astype(str).str.casefold().isin(
-        {"live", "finished", *NON_PLAYABLE_MATCH_STATUSES}
+    st.info(
+        "Kupon oluşturma seçili günün mevcut AI maç yorumlarını kullanır; maç yorumlarını yeniden üretmez. "
+        "Kupon kartları model olasılığına dayalı istatistiksel tahmindir, kazanç garantisi değildir."
     )
-    upcoming = matches[
-        ~status_done
-        & matches["kickoff"].notna()
-        & (matches["kickoff"] > now)
-    ].copy()
-    if upcoming.empty:
-        st.info("Seçili tarihte henüz başlamamış maç bulunmuyor.")
-        return
-
-    c1, c2 = st.columns(2)
-    with c1:
-        risk = st.selectbox("Tahmin profili", ["Daha temkinli", "Dengeli"], index=1)
-    with c2:
-        legs = st.number_input("Kupondaki maç sayısı", min_value=2, max_value=10, value=5, step=1)
-
+    matches = pd.DataFrame(matches_data)
+    team_names = dict(zip(teams.get("id", []), teams.get("name", []))) if not teams.empty else {}
     analyses_by_id = {
         int(record["match_id"]): record
         for record in analyses_data
         if record.get("match_id") is not None
     }
-    league_history: dict[int, pd.DataFrame] = {}
-    fixture_candidates: list[dict[str, Any]] = []
-    for row in upcoming.sort_values("kickoff").to_dict("records"):
+    quote_by_id = {
+        int(quote["match_id"]): quote
+        for quote in quotes_data or []
+        if quote.get("match_id") is not None
+    }
+    matches_by_id = {
+        int(row["id"]): row for row in matches_data if row.get("id") is not None
+    }
+    upcoming_records: list[dict[str, Any]] = []
+    if not matches.empty:
+        matches["home_name"] = matches["home_team_id"].map(team_names).fillna("Ev sahibi")
+        matches["away_name"] = matches["away_team_id"].map(team_names).fillna("Deplasman")
+        matches["kickoff"] = pd.to_datetime(
+            matches["match_date"], utc=True, errors="coerce"
+        ).dt.tz_convert(ISTANBUL)
+        now = pd.Timestamp.now(tz=ISTANBUL)
+        status_done = matches["status"].fillna("").astype(str).str.casefold().isin(
+            {"live", "finished", *NON_PLAYABLE_MATCH_STATUSES}
+        )
+        upcoming_records = matches[
+            ~status_done
+            & matches["kickoff"].notna()
+            & (matches["kickoff"] > now)
+        ].sort_values("kickoff").to_dict("records")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        legs = int(
+            st.number_input(
+                "Her kupondaki maç sayısı", min_value=2, max_value=10, value=5, step=1
+            )
+        )
+    with c2:
+        st.caption("Tek AI isteği üç farklı profil hazırlar: temkinli, dengeli ve karma.")
+
+    eligible_matches: list[dict[str, Any]] = []
+    for row in upcoming_records:
         match_id = int(row["id"])
         cached = _cached_analysis_for_match(analyses_by_id.get(match_id), row)
-        forecast = cached.get("forecast") if cached else None
-        if forecast is None:
-            league_id = int(row["league_id"])
-            if league_id not in league_history:
-                try:
-                    history = pd.DataFrame(load_league_match_history(league_id))
-                except Exception:
-                    history = pd.DataFrame()
-                if not history.empty:
-                    history["match_date"] = pd.to_datetime(history["match_date"], utc=True, errors="coerce")
-                    for column in ("id", "league_id", "home_team_id", "away_team_id", "home_score", "away_score"):
-                        if column in history:
-                            history[column] = pd.to_numeric(history[column], errors="coerce")
-                league_history[league_id] = history
-            forecast = model_match_forecast(row, league_history[league_id])
-        if forecast is None:
+        if not cached or not isinstance(cached.get("ai_analysis"), str):
             continue
-        for candidate in coupon_market_candidates(row, forecast):
-            p = candidate["probability"]
-            market = candidate["market"]
-            if risk == "Daha temkinli":
-                eligible = p >= 0.65 and market not in {"Birleşik seçim", "Tam skor"}
-                score = p
-            elif risk == "Dengeli":
-                eligible = 0.30 <= p <= 0.72 and market != "Tam skor"
-                score = 1 - abs(p - 0.56)
-            if eligible:
-                fixture_candidates.append({
+        latest_quote = quote_by_id.get(match_id)
+        if cached.get("commentary_odds_revision") != iddaa_odds_revision(latest_quote):
+            continue
+        risk_selections = cached.get("ai_risk_selections")
+        if not isinstance(risk_selections, dict):
+            continue
+        home_name, away_name = str(row["home_name"]), str(row["away_name"])
+        market_map: dict[str, dict[str, Any]] = {}
+        for profile in ("low", "medium"):
+            for selection in risk_selections.get(profile, []):
+                if not isinstance(selection, dict):
+                    continue
+                market = str(selection.get("market", "")).strip()
+                settlement = describe_coupon_market(
+                    market,
+                    home_name=home_name,
+                    away_name=away_name,
+                    home_team_id=int(row["home_team_id"]),
+                    away_team_id=int(row["away_team_id"]),
+                )
+                try:
+                    probability = float(selection["model_probability"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if not market or settlement is None or not 0 < probability < 1:
+                    continue
+                candidate_id = (
+                    f"{match_id}:"
+                    f"{hashlib.sha256(market.encode('utf-8')).hexdigest()[:16]}"
+                )
+                candidate = market_map.setdefault(
+                    candidate_id,
+                    {
+                        "candidate_id": candidate_id,
+                        "market": market,
+                        "market_family": coupon_market_family(settlement),
+                        "probability": probability,
+                        "reason": str(selection.get("reason", ""))[:300],
+                        "settlement": settlement,
+                        "profiles": [],
+                    },
+                )
+                if profile not in candidate["profiles"]:
+                    candidate["profiles"].append(profile)
+        if market_map:
+            eligible_matches.append(
+                {
                     "match_id": match_id,
-                    "match": f"{row['home_name']} – {row['away_name']}",
-                    "kickoff": row["kickoff"],
-                    "score": score,
-                    **candidate,
-                })
+                    "match": f"{home_name} – {away_name}",
+                    "kickoff": row["kickoff"].isoformat(),
+                    "commentary": cached["ai_analysis"],
+                    "markets": list(market_map.values()),
+                }
+            )
 
-    if not fixture_candidates:
-        st.warning(f"{risk} profilinde uygun tahmin üretilemedi. Başka bir risk profili seçmeyi deneyin.")
+    if len(eligible_matches) < legs:
+        st.warning(
+            f"Üç kupon hazırlamak için en az {legs} maçta güncel, önceden hazırlanmış AI yorumu "
+            f"ve doğrulanmış seçim gerekir. Şu anda {len(eligible_matches)} uygun maç var."
+        )
+    google_api_key = get_optional_setting("GOOGLE_API_KEY")
+    google_model = get_optional_setting("GOOGLE_MODEL", "gemini-3.8-flash")
+    if not google_api_key:
+        st.info("AI kupon üretimi için uygulama sunucusunda GOOGLE_API_KEY ayarlanmalı.")
+    can_generate = len(eligible_matches) >= legs and bool(google_api_key)
+    generation_signature = hashlib.sha256(
+        json.dumps(
+            {
+                "date": selected_day.isoformat(),
+                "legs": legs,
+                "matches": [
+                    {
+                        "match_id": match["match_id"],
+                        "commentary": match["commentary"],
+                        "markets": [
+                            (item["candidate_id"], item["probability"])
+                            for item in match["markets"]
+                        ],
+                    }
+                    for match in eligible_matches[:40]
+                ],
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    if st.button(
+        "✨ Yapay zekâ ile 3 kupon oluştur",
+        type="primary",
+        disabled=not can_generate,
+        width="stretch",
+    ):
+        with st.spinner("Mevcut maç yorumları değerlendiriliyor; yeni maç yorumu üretilmiyor…"):
+            try:
+                learning = [
+                    row
+                    for row in load_ai_coupon_learning_summary()
+                    if int(row.get("settled_count") or 0)
+                    >= (10 if row.get("dimension_type") == "risk_profile" else 20)
+                ]
+                generated_request = st.session_state.get("ai_coupon_generated_request")
+                if (
+                    isinstance(generated_request, dict)
+                    and generated_request.get("signature") == generation_signature
+                ):
+                    variants = generated_request["variants"]
+                else:
+                    variants = generate_ai_coupon_variants(
+                        {
+                            "coupon_date": selected_day.isoformat(),
+                            "requested_legs": legs,
+                            "matches": eligible_matches[:40],
+                            "historical_performance": learning,
+                        },
+                        api_key=google_api_key,
+                        model=google_model,
+                    )
+                    st.session_state["ai_coupon_generated_request"] = {
+                        "signature": generation_signature,
+                        "variants": variants,
+                    }
+                session_id = st.session_state.setdefault(
+                    "ai_coupon_session_id", str(uuid4())
+                )
+                pending_request = st.session_state.get("ai_coupon_pending_request")
+                if (
+                    not isinstance(pending_request, dict)
+                    or pending_request.get("signature") != generation_signature
+                ):
+                    pending_request = {
+                        "signature": generation_signature,
+                        "request_id": str(uuid4()),
+                    }
+                    st.session_state["ai_coupon_pending_request"] = pending_request
+                coupons_to_save = [
+                    {
+                        "variant": variant["variant"],
+                        "picks": [
+                            {
+                                "candidate_id": pick["candidate_id"],
+                                "match_id": pick["match_id"],
+                                "market": pick["market"],
+                                "market_family": pick["market_family"],
+                                "probability": pick["probability"],
+                                "source_reason": pick["reason"],
+                                "reason": pick["ai_reason"],
+                                "settlement": pick["settlement"],
+                            }
+                            for pick in variant["picks"]
+                        ],
+                    }
+                    for variant in variants
+                ]
+                submit_ai_coupon_runs(
+                    request_id=pending_request["request_id"],
+                    session_id=session_id,
+                    coupon_date=selected_day,
+                    ai_model=google_model,
+                    coupons=coupons_to_save,
+                )
+                st.session_state.pop("ai_coupon_pending_request", None)
+                st.session_state.pop("ai_coupon_generated_request", None)
+                load_ai_coupon_runs.clear()
+                st.success("Üç AI kuponu kaydedildi.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"AI kuponu oluşturulamadı veya kaydedilemedi: {exc}")
+
+    st.markdown("### Kaydedilen kuponlar")
+    try:
+        saved_coupons = load_ai_coupon_runs(selected_day)
+    except Exception as exc:
+        st.error(
+            "Kupon kaydı veritabanında henüz hazır değil. 052_ai_coupon_tracking "
+            f"migration'ı uygulanmalı. Ayrıntı: {exc}"
+        )
+        return
+    if not saved_coupons:
+        st.info(f"{selected_day:%d.%m.%Y} için kaydedilmiş kupon yok.")
         return
 
-    # Choose greedily across all outcomes, allowing at most one pick per match
-    # and mildly favoring market diversity when alternatives are comparable.
-    choices = fixture_candidates.copy()
-    selected: list[dict[str, Any]] = []
-    category_counts: dict[str, int] = {}
-    used_matches: set[int] = set()
-    while choices and len(selected) < int(legs):
-        eligible_choices = [item for item in choices if item["match_id"] not in used_matches]
-        if not eligible_choices:
-            break
-        best = max(
-            eligible_choices,
-            key=lambda item: item["score"] - 0.08 * category_counts.get(item["market"], 0),
-        )
-        choices.remove(best)
-        selected.append(best)
-        used_matches.add(best["match_id"])
-        category_counts[best["market"]] = category_counts.get(best["market"], 0) + 1
-
-    if len(selected) < int(legs):
-        st.warning(f"Bu risk profiline uygun {len(selected)} maç bulundu; kupon bu sayıyla oluşturuldu.")
-    combined_probability = math.prod(item["probability"] for item in selected)
-    a, b, c = st.columns(3)
-    a.metric("Seçilen maç", f"{len(selected)}")
-    b.metric("Ortalama seçim olasılığı", f"%{sum(item['probability'] for item in selected) / len(selected) * 100:.1f}" if selected else "—")
-    c.metric("Birleşik model olasılığı", f"%{combined_probability * 100:.3f}" if selected else "—")
-    st.dataframe(
-        pd.DataFrame([
-            {
-                "Başlama": item["kickoff"].strftime("%H:%M"),
-                "Maç": item["match"],
-                "Seçim": item["selection"],
-                "Model %": item["probability"] * 100,
-                "Gerekçe": item["reason"],
-            }
-            for item in selected
-        ]),
-        width="stretch",
-        hide_index=True,
-        column_config={"Model %": st.column_config.NumberColumn(format="%.1f%%")},
+    variant_labels = {
+        "low_risk": "Daha temkinli",
+        "balanced": "Dengeli",
+        "mixed": "Karma",
+    }
+    status_labels = {
+        "pending": "Maçlar bekleniyor",
+        "won": "Kupon tuttu",
+        "lost": "Kupon tutmadı",
+        "void": "Kupon geçersiz",
+    }
+    cards = st.columns(3)
+    for index, coupon in enumerate(saved_coupons):
+        with cards[index % 3]:
+            with st.container(border=True):
+                st.markdown(f"#### {variant_labels.get(coupon['variant'], coupon['variant'])}")
+                created_at = pd.to_datetime(coupon["created_at"], utc=True).tz_convert(ISTANBUL)
+                st.caption(
+                    f"{created_at:%d.%m.%Y %H:%M} · "
+                    f"{status_labels.get(coupon['status'], coupon['status'])}"
+                )
+                selections = coupon.get("selections", [])
+                probabilities = [float(item["model_probability"]) for item in selections]
+                if probabilities:
+                    st.metric("Seçim sayısı", len(selections))
+                    st.caption(
+                        "Ortalama model olasılığı: "
+                        f"%{sum(probabilities) / len(probabilities) * 100:.1f}"
+                    )
+                for item in selections:
+                    match = matches_by_id.get(int(item["match_id"]), {})
+                    home = team_names.get(int(match.get("home_team_id", -1)), "Ev sahibi")
+                    away = team_names.get(int(match.get("away_team_id", -1)), "Deplasman")
+                    st.markdown(f"**{home} – {away}**")
+                    st.write(str(item.get("market", "")))
+                    selection_status = item.get("status", "pending")
+                    selection_label = {
+                        "pending": "Bekliyor",
+                        "won": "Tuttu",
+                        "lost": "Tutmadı",
+                        "void": "Geçersiz",
+                    }.get(selection_status, selection_status)
+                    st.caption(
+                        f"Model: %{float(item['model_probability']) * 100:.1f} · "
+                        f"{selection_label}"
+                    )
+                    if item.get("ai_reason"):
+                        st.caption(str(item["ai_reason"]))
+                    kickoff = pd.to_datetime(
+                        match.get("match_date"), utc=True, errors="coerce"
+                    )
+                    if not pd.isna(kickoff):
+                        st.caption(f"Başlama: {kickoff.tz_convert(ISTANBUL):%H:%M}")
+                    st.divider()
+    st.caption(
+        "Birleşik kupon olasılığı maçların bağımsız olduğunu varsayarak yaklaşık hesaplanır; "
+        "kupon tutma veya bahis kazancı garantisi değildir. Sonuçlar maç skorları kesinleşince otomatik güncellenir."
     )
-    st.caption("Birleşik olasılık, maç sonuçlarının birbirinden bağımsız olduğunu varsayan yaklaşık model çarpımıdır; gerçek oran veya kupon getirisi değildir. Her maçtan en fazla bir seçim alınır.")
 
 
 
@@ -1835,8 +2015,10 @@ if __name__ == '__main__':
             st.error(f"Maç ve oran verileri yüklenemedi: {exc}")
     elif section == "🎟️  Kupon Oluşturucu":
         try:
-            match_records, _, analyses = load_match_day(selected_day)
-            render_auto_coupon(match_records, analyses, teams, selected_day)
+            match_records, quote_records, analyses = load_match_day(selected_day)
+            render_auto_coupon(
+                match_records, analyses, teams, selected_day, quotes_data=quote_records
+            )
         except Exception as exc:
             st.error(f"Otomatik kupon verileri hazırlanamadı: {exc}")
     elif section == "📊  İstatistik Arşivi":

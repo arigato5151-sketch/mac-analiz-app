@@ -13,9 +13,10 @@ from zoneinfo import ZoneInfo
 from config.leagues import TRACKED_LEAGUE_IDS
 from config.settings import get_settings
 from data_pipeline.evaluate_predictions import evaluate_completed_predictions
+from data_pipeline.settle_ai_coupons import settle_pending_ai_coupons
 from data_pipeline.api_client import ApiFootballClient, ApiFootballError
 from data_pipeline.fetch_fixtures import SyncSummary, transform_fixtures
-from db.db_client import SupabaseRestClient
+from db.db_client import DatabaseError, SupabaseRestClient
 
 EXPECTED_GOALS_STAT_TYPES = frozenset({"expected_goals", "xg"})
 EXPECTED_ASSISTS_STAT_TYPES = frozenset(
@@ -491,6 +492,12 @@ def main() -> None:
         evaluation = evaluate_completed_predictions(
             db, today=args.date, lookback_days=0
         )
+        try:
+            coupon_settlement = settle_pending_ai_coupons(
+                db, today=args.date, lookback_days=3650
+            )
+        except DatabaseError as exc:
+            coupon_settlement = {"available": False, "error": str(exc)}
     else:
         today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
         summary = sync_recent_results(
@@ -504,8 +511,21 @@ def main() -> None:
         evaluation = evaluate_completed_predictions(
             db, today=today, lookback_days=max(args.lookback_days, 14)
         )
+        try:
+            coupon_settlement = settle_pending_ai_coupons(
+                db, today=today, lookback_days=3650
+            )
+        except DatabaseError as exc:
+            coupon_settlement = {"available": False, "error": str(exc)}
     diagnostics = api.diagnostics()
-    print({"sync": asdict(summary), "evaluation": evaluation, "api": diagnostics})
+    print(
+        {
+            "sync": asdict(summary),
+            "evaluation": evaluation,
+            "ai_coupon_settlement": coupon_settlement,
+            "api": diagnostics,
+        }
+    )
 
 
 if __name__ == "__main__":
