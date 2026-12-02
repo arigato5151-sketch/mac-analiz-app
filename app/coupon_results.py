@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+import json
 import re
+import unicodedata
 from typing import Any
 
 
@@ -152,10 +154,97 @@ def settle_coupon_selection(
 
 def settled_coupon_status(selection_statuses: list[str]) -> str:
     """Return accumulator status, treating void legs as removed selections."""
-    if not selection_statuses or any(status == "pending" for status in selection_statuses):
-        return "pending"
     if any(status == "lost" for status in selection_statuses):
         return "lost"
+    if not selection_statuses or any(status == "pending" for status in selection_statuses):
+        return "pending"
     if any(status == "won" for status in selection_statuses):
         return "won"
     return "void"
+
+
+def coupon_selection_odds(
+    quote: dict[str, Any] | None, settlement: dict[str, Any] | None
+) -> float | None:
+    """Find the latest stored IdDaa price corresponding to a coupon selection."""
+    if not isinstance(quote, dict) or not isinstance(settlement, dict):
+        return None
+    payload = quote.get("odds")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return None
+    if not isinstance(payload, dict) or payload.get("source") != "iddaa.com":
+        return None
+
+    def normalize(value: object) -> str:
+        decomposed = unicodedata.normalize("NFKD", str(value or "").casefold())
+        return "".join(char for char in decomposed if not unicodedata.combining(char))
+
+    def parse_line(value: object) -> float | None:
+        try:
+            return float(str(value).replace(",", "."))
+        except (TypeError, ValueError):
+            return None
+
+    kind = str(settlement.get("kind") or "")
+    outcome = normalize(settlement.get("outcome"))
+    target_line = parse_line(settlement.get("line"))
+    for market in payload.get("markets", []):
+        if not isinstance(market, dict):
+            continue
+        market_name = normalize(market.get("market_name"))
+        selections = market.get("selections", [])
+        if not isinstance(selections, list):
+            continue
+        names = {normalize(item.get("name") or item.get("id")) for item in selections if isinstance(item, dict)}
+
+        expected_names: set[str]
+        if kind == "result":
+            if not ("mac sonucu" in market_name or names in ({"1", "x", "2"}, {"1", "0", "2"})):
+                continue
+            expected_names = {"1"} if outcome == "home" else {"2"} if outcome == "away" else {"x", "0"}
+        elif kind == "double_chance":
+            expected_names = {outcome}
+            if outcome not in names:
+                continue
+        elif kind == "total_goals":
+            market_line = parse_line(market.get("line"))
+            if target_line is not None and market_line is not None and market_line != target_line:
+                continue
+            if not ("alt" in names and "ust" in names) and not any(term in market_name for term in ("alt/ust", "alt ust", "over/under")):
+                continue
+            expected_names = {"ust", "over"} if outcome == "ust" else {"alt", "under"}
+        elif kind == "btts":
+            if "karsilikli gol" not in market_name and not names.intersection({"var", "yok", "evet", "hayir", "yes", "no"}):
+                continue
+            expected_names = {"var", "evet", "yes"} if outcome == "yes" else {"yok", "hayir", "no"}
+        elif kind == "team_goals":
+            try:
+                market_id = str(market.get("market_id"))
+                side = str(settlement.get("side"))
+            except (TypeError, ValueError):
+                continue
+            if market_id not in ({"603"} if side == "home" else {"604"}):
+                continue
+            market_line = parse_line(market.get("line"))
+            if target_line is not None and market_line is not None and market_line != target_line:
+                continue
+            expected_names = {"ust", "over"} if outcome == "ust" else {"alt", "under"}
+        else:
+            return None
+
+        for selection in selections:
+            if not isinstance(selection, dict):
+                continue
+            name = normalize(selection.get("name") or selection.get("id"))
+            if name not in expected_names:
+                continue
+            try:
+                odds = float(selection.get("odds") or selection.get("display_odds"))
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(odds) and odds > 1:
+                return odds
+    return None

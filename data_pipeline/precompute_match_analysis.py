@@ -41,7 +41,9 @@ HISTORY_COLUMNS = (
     "home_possession,away_possession,expected_metrics_checked_at"
 )
 AI_MATCHES_PER_REQUEST = 8
-AI_SECONDS_BETWEEN_REQUESTS = 5
+# The compact AI prompt can still consume several thousand tokens per batch.
+# Leave room for provider rolling-window TPM limits before starting another batch.
+AI_SECONDS_BETWEEN_REQUESTS = 65
 AI_FALLBACK_DELAY_SECONDS = 5
 AI_REQUEST_TIMEOUT_SECONDS = 20
 ISTANBUL = ZoneInfo("Europe/Istanbul")

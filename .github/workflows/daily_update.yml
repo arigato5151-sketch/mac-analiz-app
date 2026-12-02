@@ -2,7 +2,7 @@ name: Günlük maç verileri ve analiz eşitleme
 
 on:
   schedule:
-    - cron: "18 22 * * *"
+    - cron: "18 1 * * *"
   workflow_dispatch:
     inputs:
       ai_only:
@@ -132,6 +132,12 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         if: always() && inputs.ai_only != true
         run: python -m data_pipeline.monitor_data_freshness
+      - name: Günün oran ve AI yorum kapsamını raporla
+        if: always() && inputs.ai_only != true
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python -m data_pipeline.daily_telegram_report
       - name: Ayrıntılı Telegram raporunu gönder
         if: always() && inputs.ai_only != true
         env:

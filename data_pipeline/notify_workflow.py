@@ -208,6 +208,16 @@ def _api_step_statuses(repo: str, run_id: str, token: str) -> list[str]:
     return result
 
 
+def _summary_section(summary: str, heading: str) -> str:
+    """Extract one GitHub job-summary section without unrelated step output."""
+    start = summary.rfind(heading)
+    if start < 0:
+        return ""
+    end = summary.find("\n## ", start + len(heading))
+    section = summary[start:] if end < 0 else summary[start:end]
+    return section.rstrip()
+
+
 def build_report() -> str:
     status = os.getenv("WORKFLOW_STATUS", "unknown").strip().lower()
     successful = status == "success"
@@ -226,12 +236,12 @@ def build_report() -> str:
         f"Çalıştırma: {run_url}",
     ]
 
-    step_lines = _api_step_statuses(
-        repo,
-        run_id,
-        os.getenv("GITHUB_TOKEN", ""),
+    step_lines = (
+        []
+        if successful
+        else _api_step_statuses(repo, run_id, os.getenv("GITHUB_TOKEN", ""))
     )
-    if not step_lines:
+    if not step_lines and not successful:
         try:
             steps = json.loads(os.getenv("STEP_RESULTS_JSON", "{}"))
         except ValueError:
@@ -243,13 +253,24 @@ def build_report() -> str:
                     step_lines.append(f"{_translated_name(name)}: {_translated_status(outcome)}")
     if step_lines:
         lines.extend(["\nİş ve adım sonuçları:", *step_lines])
+    elif successful:
+        lines.append("Adım durumu: İş akışı tamamlandı.")
 
     summary_path = os.getenv("GITHUB_STEP_SUMMARY", "")
     if summary_path and os.path.isfile(summary_path):
         try:
             summary = open(summary_path, encoding="utf-8").read().strip()
             if summary:
-                lines.extend(["\nİş akışı özeti:", summary[-1200:]])
+                odds_details = _summary_section(summary, "## IdDaa oran kapsamı")
+                daily_report = _summary_section(summary, "## Günlük Telegram raporu")
+                if odds_details:
+                    lines.extend(
+                        ["\nIdDaa bülten eşleşme ayrıntısı:", odds_details[:1100]]
+                    )
+                if daily_report:
+                    lines.extend(["\nGünlük veri ayrıntıları:", daily_report[:2100]])
+                if not odds_details and not daily_report:
+                    lines.extend(["\nİş akışı özeti:", summary[-1800:]])
         except OSError as exc:
             LOG.warning("Could not read workflow summary: %s", exc)
 

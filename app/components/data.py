@@ -127,7 +127,30 @@ def load_ai_coupon_runs(coupon_date: date) -> list[dict[str, Any]]:
     by_coupon: dict[int, list[dict[str, Any]]] = {}
     for selection in selections:
         by_coupon.setdefault(int(selection["coupon_id"]), []).append(selection)
-    return [row | {"selections": by_coupon.get(int(row["id"]), [])} for row in runs]
+    match_ids = sorted(
+        {int(row["match_id"]) for row in selections if row.get("match_id") is not None}
+    )
+    quotes_by_match: dict[int, dict[str, Any]] = {}
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        try:
+            quotes = db.rpc("latest_iddaa_quotes", {"p_match_ids": chunk})
+        except DatabaseError:
+            quotes = []
+        quotes_by_match.update(
+            {int(quote["match_id"]): quote for quote in quotes if quote.get("match_id") is not None}
+        )
+    return [
+        row
+        | {
+            "selections": [
+                selection
+                | {"odds_quote": quotes_by_match.get(int(selection["match_id"]))}
+                for selection in by_coupon.get(int(row["id"]), [])
+            ]
+        }
+        for row in runs
+    ]
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -156,6 +179,7 @@ def load_ai_coupon_history(start_date: date, end_date: date) -> list[dict[str, A
                     "ai_coupon_selections",
                     columns=(
                         "id,coupon_id,match_id,market,model_probability,ai_reason,status,settled_at"
+                    ",settlement"
                     ),
                     filters={"coupon_id": f"in.({','.join(map(str, chunk))})"},
                     order="coupon_id.asc,id.asc",
@@ -177,11 +201,29 @@ def load_ai_coupon_history(start_date: date, end_date: date) -> list[dict[str, A
             )
             matches.update({int(row["id"]): row for row in rows})
 
+    quotes_by_match: dict[int, dict[str, Any]] = {}
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        if not chunk:
+            continue
+        try:
+            quotes = db.rpc("latest_iddaa_quotes", {"p_match_ids": chunk})
+        except DatabaseError:
+            # Historical coupon results remain available if odds retrieval fails.
+            quotes = []
+        quotes_by_match.update(
+            {int(quote["match_id"]): quote for quote in quotes if quote.get("match_id") is not None}
+        )
+
     by_coupon: dict[int, list[dict[str, Any]]] = {}
     for selection in selections:
         match = matches.get(int(selection["match_id"]), {})
         by_coupon.setdefault(int(selection["coupon_id"]), []).append(
-            selection | {"match": match}
+            selection
+            | {
+                "match": match,
+                "odds_quote": quotes_by_match.get(int(selection["match_id"])),
+            }
         )
     return [row | {"selections": by_coupon.get(int(row["id"]), [])} for row in runs]
 
