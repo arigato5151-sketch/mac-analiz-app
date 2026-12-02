@@ -45,7 +45,11 @@ from app.ai_match_analysis import (
     previous_lineup_context,
     previous_match_ids_for_fixture,
 )
-from app.coupon_results import coupon_market_family, describe_coupon_market
+from app.coupon_results import (
+    coupon_market_family,
+    coupon_selection_odds,
+    describe_coupon_market,
+)
 from config.settings import get_optional_setting
 from app.components.data import (
     get_db,
@@ -1935,6 +1939,15 @@ def render_auto_coupon(
                     away = team_names.get(int(match.get("away_team_id", -1)), "Deplasman")
                     st.markdown(f"**{home} – {away}**")
                     st.write(str(item.get("market", "")))
+                    selection_odds = coupon_selection_odds(
+                        item.get("odds_quote") or quote_by_id.get(int(item["match_id"])),
+                        item.get("settlement"),
+                    )
+                    st.caption(
+                        f"Kayıtlı seçim oranı: {selection_odds:.2f}"
+                        if selection_odds is not None
+                        else "Bu seçim için kayıtlı oran yok"
+                    )
                     selection_status = item.get("status", "pending")
                     selection_label = {
                         "pending": "Bekliyor",
@@ -2071,6 +2084,14 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
                         away = team_names.get(away_id, "Deplasman")
                         st.markdown(f"**{home} – {away}**")
                         st.write(str(selection.get("market") or "Seçim bilgisi yok"))
+                        selection_odds = coupon_selection_odds(
+                            selection.get("odds_quote"), selection.get("settlement")
+                        )
+                        st.caption(
+                            f"Kayıtlı seçim oranı: {selection_odds:.2f}"
+                            if selection_odds is not None
+                            else "Bu seçim için kayıtlı oran yok"
+                        )
                         match_status = str(match.get("status") or "").casefold()
                         if match.get("home_score") is not None and match.get("away_score") is not None:
                             st.caption(

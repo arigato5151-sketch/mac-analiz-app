@@ -1,5 +1,6 @@
 from app.coupon_results import (
     describe_coupon_market,
+    coupon_selection_odds,
     settle_coupon_selection,
     settled_coupon_status,
 )
@@ -72,5 +73,39 @@ def test_coupon_markets_and_accumulator_outcomes() -> None:
     assert settled_coupon_status(["won", "lost", "won"]) == "lost"
     assert settled_coupon_status(["lost", "pending"]) == "lost"
     assert settled_coupon_status(["won", "pending"]) == "pending"
+
+
+def test_coupon_selection_odds_matches_market_and_outcome() -> None:
+    quote = {
+        "odds": {
+            "source": "iddaa.com",
+            "markets": [
+                {
+                    "market_name": "Maç Sonucu",
+                    "selections": [
+                        {"name": "1", "odds": 2.1},
+                        {"name": "X", "odds": 3.2},
+                        {"name": "2", "odds": 3.4},
+                    ],
+                },
+                {
+                    "market_name": "Alt/Üst 2,5",
+                    "line": "2.5",
+                    "selections": [
+                        {"name": "Alt", "odds": 1.9},
+                        {"name": "Üst", "odds": 1.8},
+                    ],
+                },
+            ],
+        }
+    }
+
+    assert coupon_selection_odds(quote, {"kind": "result", "outcome": "home"}) == 2.1
+    assert coupon_selection_odds(
+        quote, {"kind": "total_goals", "line": 2.5, "outcome": "üst"}
+    ) == 1.8
+    assert coupon_selection_odds(
+        quote, {"kind": "total_goals", "line": 3.5, "outcome": "üst"}
+    ) is None
     assert settled_coupon_status(["void", "void"]) == "void"
     assert settled_coupon_status(["won", "pending"]) == "pending"
