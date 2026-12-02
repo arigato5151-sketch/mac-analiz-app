@@ -152,10 +152,10 @@ def settle_coupon_selection(
 
 def settled_coupon_status(selection_statuses: list[str]) -> str:
     """Return accumulator status, treating void legs as removed selections."""
-    if not selection_statuses or any(status == "pending" for status in selection_statuses):
-        return "pending"
     if any(status == "lost" for status in selection_statuses):
         return "lost"
+    if not selection_statuses or any(status == "pending" for status in selection_statuses):
+        return "pending"
     if any(status == "won" for status in selection_statuses):
         return "won"
     return "void"

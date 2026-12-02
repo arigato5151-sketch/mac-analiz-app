@@ -70,5 +70,7 @@ def test_coupon_markets_and_accumulator_outcomes() -> None:
     ) == "won"
     assert settled_coupon_status(["won", "void", "won"]) == "won"
     assert settled_coupon_status(["won", "lost", "won"]) == "lost"
+    assert settled_coupon_status(["lost", "pending"]) == "lost"
+    assert settled_coupon_status(["won", "pending"]) == "pending"
     assert settled_coupon_status(["void", "void"]) == "void"
     assert settled_coupon_status(["won", "pending"]) == "pending"
