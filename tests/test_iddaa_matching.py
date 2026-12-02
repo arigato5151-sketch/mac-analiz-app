@@ -1,7 +1,11 @@
+from collections import Counter
+from datetime import date
+
 from data_pipeline.fetch_iddaa_odds import (
     IDDAA_COMPETITION_IDS,
     TEAM_ALIASES,
     competition_league_ids,
+    build_odds_diagnostics,
     event_matches_fixture_order,
     normalize_team,
     team_names_match,
@@ -61,6 +65,48 @@ def test_domestic_cups_are_tracked_and_mapped_from_iddaa_refs() -> None:
 
 def test_iddaa_non_football_competitions_are_not_mapped_as_cups() -> None:
     assert competition_league_ids([{"i": 2337, "cref": 2464, "si": "23"}]) == {}
+
+
+def test_odds_diagnostics_classify_missing_prices_with_fixture_reasons() -> None:
+    matches = [
+        {"id": 1, "league_id": 900},
+        {"id": 2, "league_id": 39},
+        {"id": 3, "league_id": 39},
+        {"id": 4, "league_id": 39},
+        {"id": 5, "league_id": 39},
+        {"id": 6, "league_id": 39},
+    ]
+    rows = build_odds_diagnostics(
+        matches=matches,
+        mapped_leagues={39},
+        events_by_league=Counter({39: 2}),
+        matched_event_by_fixture={
+            5: {"event_id": 50, "home": "Home", "away": "Away", "priced_market_count": 3},
+            6: {"event_id": 60, "home": "Home 2", "away": "Away 2", "priced_market_count": 0},
+        },
+        unmatched_details=[
+            {
+                "league_id": 39,
+                "home": "Home Variant",
+                "away": "Away Variant",
+                "kickoff": "2026-12-02T18:00:00+03:00",
+                "reason": "no_unique_team_pair_match",
+                "candidate_fixtures": [{"match_id": 3}],
+            }
+        ],
+        match_day=date(2026, 12, 2),
+        checked_at="2026-12-02T12:00:00+00:00",
+    )
+
+    assert {row["match_id"]: row["reason_code"] for row in rows} == {
+        1: "competition_not_mapped",
+        2: "fixture_not_in_iddaa_bulletin",
+        3: "event_fixture_match_failed",
+        4: "fixture_not_in_iddaa_bulletin",
+        5: "odds_available",
+        6: "event_without_priced_markets",
+    }
+    assert rows[2]["reason_detail"]["related_unmatched_events"][0]["event_home"] == "Home Variant"
 
 
 def test_cup_fixtures_without_iddaa_odds_are_tracked_separately() -> None:

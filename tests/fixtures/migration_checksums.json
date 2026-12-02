@@ -50,5 +50,6 @@
   "049_limit_ai_feedback_rate": "69a370ae5cc4aacb025aa0887568c55de67ace70a000e7b49ee582074e381b83",
   "050_prediction_season_performance": "9e29c20bf23ccfc2bb60c65f8c340fc6ba24422e5fdcb40a358eab07a4d1a143",
   "051_forecast_evaluation_snapshots": "dd0c42cfc160697384a1c3cfd182cf912e72851fc7d713e1178552f1c7c2e981",
-  "052_ai_coupon_tracking": "7e1eb71e785783cf65d9183c6aa5f01c3f16b6b11e092d0f3472997b8db23420"
+  "052_ai_coupon_tracking": "7e1eb71e785783cf65d9183c6aa5f01c3f16b6b11e092d0f3472997b8db23420",
+  "053_match_odds_diagnostics": "85b231b06c4be392a6b6d940448bc9a60f236bd82e4cc5296a9197ad85ad3299"
 }

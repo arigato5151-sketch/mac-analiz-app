@@ -23,6 +23,16 @@ ISTANBUL = ZoneInfo("Europe/Istanbul")
 LEAGUE_IDS_WITH_IDDAA_MAPPING = set(IDDAA_COMPETITION_IDS) | set(
     IDDAA_COMPETITION_REFS
 )
+ODDS_REASON_LABELS = {
+    "odds_available": "Kontrol sırasında oran bulunmuş, mevcut kayıtta artık yok",
+    "competition_not_mapped": "Lig IdDaa katalog eşlemesinde tanımlı değil",
+    "no_events_for_league": "Bugünkü IdDaa bülteninde bu lig için maç yok",
+    "fixture_not_in_iddaa_bulletin": "Maç IdDaa bülteninde listelenmemiş",
+    "event_fixture_match_failed": "Bülten maçı var, uygulama fikstürüyle eşleştirilememiş",
+    "event_without_priced_markets": "Bülten maçı eşleşmiş, fiyatlı market sunulmamış",
+    "quote_without_priced_markets": "Kayıtlı oran anlığında fiyatlı market bulunmamış",
+    "odds_import_failed": "Oran alma işlemi hata vermiş",
+}
 
 
 def _normalize(value: object) -> str:
@@ -125,9 +135,11 @@ def build_daily_report(
     match_day: date,
     matches: list[dict[str, Any]],
     quotes: list[dict[str, Any]],
+    diagnostics: list[dict[str, Any]] | None,
     analyses: list[dict[str, Any]] | None,
     teams: dict[int, str],
     analysis_available: bool = True,
+    diagnostics_available: bool = True,
 ) -> str:
     """Format per-day odds coverage, causes, market mix, and AI coverage."""
     quotes_by_match = {
@@ -138,9 +150,14 @@ def build_daily_report(
         for row in (analyses or [])
         if row.get("match_id") is not None
     }
+    diagnostics_by_match = {
+        int(row["match_id"]): row
+        for row in (diagnostics or [])
+        if row.get("match_id") is not None
+    }
     market_matches: dict[str, set[int]] = defaultdict(set)
     odds_match_ids: set[int] = set()
-    reason_matches: dict[str, list[str]] = defaultdict(list)
+    reason_matches: dict[str, list[tuple[str, str | None]]] = defaultdict(list)
     ai_count = 0
     missing_ai: list[str] = []
 
@@ -163,16 +180,31 @@ def build_daily_report(
             for category in categories:
                 market_matches[category].add(match_id)
         else:
-            if league_id not in LEAGUE_IDS_WITH_IDDAA_MAPPING:
-                reason = "Lig IdDaa eşlemesinde tanımlı değil"
+            diagnostic = diagnostics_by_match.get(match_id)
+            reason_code = str((diagnostic or {}).get("reason_code") or "")
+            if reason_code:
+                reason = ODDS_REASON_LABELS.get(
+                    reason_code, "Oran kontrolü için bilinmeyen neden kodu"
+                )
             elif quote is not None:
                 reason = "IdDaa kaydı var, ancak fiyatlı market/seçim yok"
+            elif not diagnostics_available:
+                reason = "Oran tanı tablosu okunamadı"
+            elif league_id not in LEAGUE_IDS_WITH_IDDAA_MAPPING:
+                reason = "Lig IdDaa eşlemesinde tanımlı değil"
+            elif diagnostic is None:
+                reason = "Bu maç için IdDaa kontrol kaydı yok"
             else:
-                reason = (
-                    "IdDaa oran kaydı yok (bültende bulunmama, maç eşleşme sorunu "
-                    "veya sağlayıcının oran sunmaması olabilir)"
+                reason = "Bu maç için IdDaa kontrol kaydı yok"
+            details = (diagnostic or {}).get("reason_detail") or {}
+            related = details.get("related_unmatched_events", [])
+            event_label = None
+            if related and isinstance(related[0], dict):
+                event_label = (
+                    f"IdDaa: {related[0].get('event_home', '?')} – "
+                    f"{related[0].get('event_away', '?')}"
                 )
-            reason_matches[reason].append(label)
+            reason_matches[reason].append((label, event_label))
 
         analysis = analysis_by_match.get(match_id, {})
         analysis_json = analysis.get("analysis_json") or {}
@@ -190,8 +222,11 @@ def build_daily_report(
     if reason_matches:
         lines.append("- Oran bulunmama nedenleri:")
         for reason, fixtures in sorted(reason_matches.items()):
-            examples = ", ".join(fixtures[:5])
-            extra = f" (+{len(fixtures) - 5} maç)" if len(fixtures) > 5 else ""
+            examples = ", ".join(
+                f"{fixture} ({event})" if event else fixture
+                for fixture, event in fixtures[:4]
+            )
+            extra = f" (+{len(fixtures) - 4} maç)" if len(fixtures) > 4 else ""
             lines.append(f"  - {reason}: {len(fixtures)} — {examples}{extra}")
     if market_matches:
         lines.append("- Oran market çeşitliliği (market başına en az bir fiyatı olan maç):")
@@ -222,6 +257,11 @@ def build_daily_report(
             lines.append(f"  - Yorum kaydı olmayanlar: {examples}{extra}")
     else:
         lines.append("- AI yorum durumu: Önbellek tablosu okunamadı")
+    if not diagnostics_available:
+        lines.append(
+            "- Oran nedenleri güvenilir biçimde alınamadı; `053_match_odds_diagnostics` "
+            "geçişinin uygulanıp uygulanmadığını kontrol edin."
+        )
     return "\n".join(lines)
 
 
@@ -274,6 +314,22 @@ def collect_daily_report(
         chunk = match_ids[offset : offset + 100]
         if chunk:
             quotes.extend(db.rpc("latest_iddaa_quotes", {"p_match_ids": chunk}))
+    diagnostics: list[dict[str, Any]] = []
+    diagnostics_available = True
+    try:
+        diagnostics = db.select_all(
+            "match_odds_diagnostics",
+            columns="match_id,reason_code,reason_detail,checked_at",
+            filters={
+                "check_date": f"eq.{match_day.isoformat()}",
+                "match_id": f"in.({','.join(map(str, match_ids))})",
+            }
+            if match_ids
+            else {"check_date": f"eq.{match_day.isoformat()}"},
+            order="match_id.asc",
+        )
+    except DatabaseError:
+        diagnostics_available = False
     analyses: list[dict[str, Any]] = []
     analysis_available = True
     for offset in range(0, len(match_ids), 100):
@@ -297,9 +353,11 @@ def collect_daily_report(
         match_day=match_day,
         matches=matches,
         quotes=quotes,
+        diagnostics=diagnostics,
         analyses=analyses,
         teams=teams,
         analysis_available=analysis_available,
+        diagnostics_available=diagnostics_available,
     )
 
 

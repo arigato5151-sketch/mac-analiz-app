@@ -84,11 +84,24 @@ def test_daily_report_counts_odds_reasons_market_types_and_ai() -> None:
         {"match_id": 3, "odds": {"source": "iddaa.com", "markets": []}},
     ]
     analyses = [{"match_id": 1, "analysis_json": {"ai_analysis": "Kısa yorum"}}]
+    diagnostics = [
+        {
+            "match_id": 2,
+            "reason_code": "competition_not_mapped",
+            "reason_detail": {},
+        },
+        {
+            "match_id": 3,
+            "reason_code": "event_without_priced_markets",
+            "reason_detail": {},
+        },
+    ]
 
     report = build_daily_report(
         match_day=date(2026, 12, 2),
         matches=matches,
         quotes=quotes,
+        diagnostics=diagnostics,
         analyses=analyses,
         teams={
             10: "Arsenal",
@@ -101,8 +114,8 @@ def test_daily_report_counts_odds_reasons_market_types_and_ai() -> None:
     )
 
     assert "Oranı olan maç: 1 / 3" in report
-    assert "Lig IdDaa eşlemesinde tanımlı değil: 1 — Takım B – Takım C" in report
-    assert "IdDaa kaydı var, ancak fiyatlı market/seçim yok: 1 — Takım D – Takım E" in report
+    assert "Lig IdDaa katalog eşlemesinde tanımlı değil: 1 — Takım B – Takım C" in report
+    assert "Bülten maçı eşleşmiş, fiyatlı market sunulmamış: 1 — Takım D – Takım E" in report
     assert "Maç sonucu (1X2): 1 maç" in report
     assert "İlk yarı alt/üst: 1 maç" in report
     assert "AI yorumu üretilen maç: 1 / 3" in report

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import math
 import os
 import re
 import time
 import unicodedata
+from collections import Counter
 from difflib import SequenceMatcher
 from datetime import date, datetime, time as datetime_time, timedelta, timezone
 from typing import Any
@@ -499,6 +502,84 @@ def _date(value: str) -> date:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(ISTANBUL).date()
 
 
+def build_odds_diagnostics(
+    *,
+    matches: list[dict[str, Any]],
+    mapped_leagues: set[int],
+    events_by_league: Counter[int],
+    matched_event_by_fixture: dict[int, dict[str, Any]],
+    unmatched_details: list[dict[str, Any]],
+    match_day: date,
+    checked_at: str,
+) -> list[dict[str, Any]]:
+    """Classify the latest bulletin check for every tracked fixture."""
+    failed_candidate_ids = {
+        int(candidate["match_id"])
+        for detail in unmatched_details
+        for candidate in detail.get("candidate_fixtures", [])
+        if candidate.get("match_id") is not None
+    }
+    failed_candidate_ids.update(
+        int(detail["candidate_match_id"])
+        for detail in unmatched_details
+        if detail.get("candidate_match_id") is not None
+    )
+    diagnostics: list[dict[str, Any]] = []
+    for match in matches:
+        match_id = int(match["id"])
+        league_id = int(match["league_id"])
+        matched_event = matched_event_by_fixture.get(match_id)
+        if league_id not in mapped_leagues:
+            reason_code = "competition_not_mapped"
+        elif matched_event and matched_event["priced_market_count"]:
+            reason_code = "odds_available"
+        elif matched_event and matched_event.get("event_id") is not None:
+            reason_code = "event_without_priced_markets"
+        elif matched_event is not None:
+            reason_code = "quote_without_priced_markets"
+        elif not events_by_league[league_id]:
+            reason_code = "no_events_for_league"
+        elif match_id in failed_candidate_ids:
+            reason_code = "event_fixture_match_failed"
+        else:
+            reason_code = "fixture_not_in_iddaa_bulletin"
+        related_unmatched_events = [
+            {
+                "event_home": detail.get("home"),
+                "event_away": detail.get("away"),
+                "event_kickoff": detail.get("kickoff"),
+                "reason": detail.get("reason"),
+            }
+            for detail in unmatched_details
+            if detail.get("league_id") == league_id
+            and match_id in failed_candidate_ids
+        ][:5]
+        diagnostics.append(
+            {
+                "match_id": match_id,
+                "check_date": match_day.isoformat(),
+                "status": "available" if reason_code == "odds_available" else "missing",
+                "reason_code": reason_code,
+                "reason_detail": {
+                    "league_id": league_id,
+                    "iddaa_events_for_league": events_by_league[league_id],
+                    "iddaa_event_id": matched_event.get("event_id") if matched_event else None,
+                    "iddaa_event": (
+                        {"home": matched_event["home"], "away": matched_event["away"]}
+                        if matched_event and matched_event.get("event_id") is not None
+                        else None
+                    ),
+                    "priced_market_count": (
+                        matched_event["priced_market_count"] if matched_event else 0
+                    ),
+                    "related_unmatched_events": related_unmatched_events,
+                },
+                "checked_at": checked_at,
+            }
+        )
+    return diagnostics
+
+
 def import_daily_odds(
     db: SupabaseRestClient,
     *,
@@ -528,18 +609,21 @@ def import_daily_odds(
         match_day + timedelta(days=1), datetime_time.min, tzinfo=ISTANBUL
     ).astimezone(timezone.utc)
     match_filters = {
-        "league_id": f"in.({','.join(map(str, sorted(set(target_competitions.values()))))})",
+        "league_id": f"in.({','.join(str(league_id) for league_id in sorted(tracked))})",
         "match_date": f"gte.{start.isoformat()}",
         "and": f"(match_date.lt.{end.isoformat()})",
     }
     if not only_uncovered:
         match_filters["status"] = "in.(scheduled,live)"
-    matches = db.select_all(
+    all_day_matches = db.select_all(
         "matches",
         columns="id,league_id,home_team_id,away_team_id,match_date,status",
         filters=match_filters,
         order="match_date.asc,id.asc",
     )
+    matches = [
+        row for row in all_day_matches if int(row["league_id"]) in mapped_leagues
+    ]
     team_ids = sorted(
         {
             int(team_id)
@@ -596,6 +680,8 @@ def import_daily_odds(
     unmatched_details: list[dict[str, Any]] = []
     selected_events = 0
     selected_market_events: list[dict[str, Any]] = []
+    selected_events_by_league: Counter[int] = Counter()
+    matched_event_by_fixture: dict[int, dict[str, Any]] = {}
     for event in events:
         competition_id = int(event.get("ci", -1))
         league_id = target_competitions.get(competition_id)
@@ -605,6 +691,7 @@ def import_daily_odds(
         if kickoff.date() != match_day:
             continue
         selected_events += 1
+        selected_events_by_league[league_id] += 1
         selected_market_events.append(event)
         home, away = str(event.get("hn", "")), str(event.get("an", ""))
         day_fixtures = index.get((league_id, kickoff.date()), [])
@@ -754,13 +841,30 @@ def import_daily_odds(
             continue
         seen_events.add(event_id)
         matched_ids.add(int(target["id"]))
+        quote_payload = match_markets(event, labels)
+        priced_market_count = sum(
+            1
+            for market in quote_payload["markets"]
+            if any(
+                _is_valid_price(
+                    selection.get("odds") or selection.get("display_odds")
+                )
+                for selection in market.get("selections", [])
+            )
+        )
+        matched_event_by_fixture[int(target["id"])] = {
+            "event_id": event_id,
+            "home": home,
+            "away": away,
+            "priced_market_count": priced_market_count,
+        }
         if int(target["id"]) in covered_match_ids:
             continue
         records.append(
             {
                 "match_id": int(target["id"]),
                 "bookmaker": "iddaa.com",
-                "odds": match_markets(event, labels),
+                "odds": quote_payload,
                 "source_updated_at": now,
                 "captured_at": now,
             }
@@ -773,6 +877,71 @@ def import_daily_odds(
         )
     if records:
         db.insert("odds_quote_history", records)
+    match_ids_for_diagnostics = [int(row["id"]) for row in all_day_matches]
+    stored_quotes: list[dict[str, Any]] = []
+    for offset in range(0, len(match_ids_for_diagnostics), 100):
+        chunk = match_ids_for_diagnostics[offset : offset + 100]
+        if chunk:
+            stored_quotes.extend(
+                db.rpc("latest_iddaa_quotes", {"p_match_ids": chunk})
+            )
+    for quote in stored_quotes:
+        try:
+            match_id = int(quote["match_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if match_id in matched_event_by_fixture:
+            continue
+        if _quote_has_priced_market(quote):
+            payload = quote.get("odds")
+            if isinstance(payload, str):
+                try:
+                    payload = json.loads(payload)
+                except ValueError:
+                    payload = {}
+            market_count = sum(
+                1
+                for market in (payload or {}).get("markets", [])
+                if isinstance(market, dict)
+                and any(
+                    _is_valid_price(
+                        selection.get("odds") or selection.get("display_odds")
+                    )
+                    for selection in market.get("selections", [])
+                    if isinstance(selection, dict)
+                )
+            )
+            matched_event_by_fixture[match_id] = {
+                "event_id": None,
+                "home": None,
+                "away": None,
+                "priced_market_count": market_count,
+            }
+        elif quote:
+            matched_event_by_fixture[match_id] = {
+                "event_id": None,
+                "home": None,
+                "away": None,
+                "priced_market_count": 0,
+            }
+    checked_at = datetime.now(timezone.utc).isoformat()
+    diagnostics = build_odds_diagnostics(
+        matches=all_day_matches,
+        mapped_leagues=mapped_leagues,
+        events_by_league=selected_events_by_league,
+        matched_event_by_fixture=matched_event_by_fixture,
+        unmatched_details=unmatched_details,
+        match_day=match_day,
+        checked_at=checked_at,
+    )
+    for offset in range(0, len(diagnostics), 100):
+        db.upsert(
+            "match_odds_diagnostics",
+            diagnostics[offset : offset + 100],
+            on_conflict="match_id,check_date",
+            return_representation=False,
+            retry_on_timeout=True,
+        )
     return {
         "competitions_matched": len(target_competitions),
         "leagues_missing_from_iddaa_catalogue": sorted(missing_leagues),
@@ -782,7 +951,91 @@ def import_daily_odds(
         "events_unmatched": unmatched,
         "unmatched_details": unmatched_details,
         "markets": summarize_markets(selected_market_events, labels),
+        "diagnostics_saved": len(diagnostics),
+        "diagnostic_reasons": dict(Counter(row["reason_code"] for row in diagnostics)),
     }
+
+
+def _is_valid_price(value: object) -> bool:
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(price) and price > 1
+
+
+def _quote_has_priced_market(quote: dict[str, Any]) -> bool:
+    payload = quote.get("odds")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return False
+    if not isinstance(payload, dict):
+        return False
+    return any(
+        _is_valid_price(selection.get("odds") or selection.get("display_odds"))
+        for market in payload.get("markets", [])
+        if isinstance(market, dict)
+        for selection in market.get("selections", [])
+        if isinstance(selection, dict)
+    )
+
+
+def record_failed_odds_import(
+    db: SupabaseRestClient, *, match_day: date, error_type: str
+) -> int:
+    """Record failed checks for fixtures that still have no priced quote."""
+    day_start = datetime.combine(match_day, datetime_time.min, tzinfo=ISTANBUL)
+    start = day_start.astimezone(timezone.utc)
+    end = (day_start + timedelta(days=1)).astimezone(timezone.utc)
+    tracked_ids = sorted(league.id for league in TRACKED_LEAGUES)
+    matches = db.select_all(
+        "matches",
+        columns="id",
+        filters={
+            "league_id": f"in.({','.join(map(str, tracked_ids))})",
+            "match_date": f"gte.{start.isoformat()}",
+            "and": f"(match_date.lt.{end.isoformat()},status.in.(scheduled,live))",
+        },
+        order="match_date.asc,id.asc",
+    )
+    match_ids = [int(row["id"]) for row in matches]
+    quotes: list[dict[str, Any]] = []
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        if chunk:
+            quotes.extend(db.rpc("latest_iddaa_quotes", {"p_match_ids": chunk}))
+    covered_ids = {
+        int(quote["match_id"])
+        for quote in quotes
+        if quote.get("match_id") is not None and _quote_has_priced_market(quote)
+    }
+    missing = [match_id for match_id in match_ids if match_id not in covered_ids]
+    checked_at = datetime.now(timezone.utc).isoformat()
+    diagnostics = [
+        {
+            "match_id": match_id,
+            "check_date": match_day.isoformat(),
+            "status": "missing",
+            "reason_code": "odds_import_failed",
+            "reason_detail": {
+                "error_type": error_type[:80],
+                "reason": "IdDaa bülteni alınamadı; bu kontrol çalışmasında neden doğrulanamadı.",
+            },
+            "checked_at": checked_at,
+        }
+        for match_id in missing
+    ]
+    for offset in range(0, len(diagnostics), 100):
+        db.upsert(
+            "match_odds_diagnostics",
+            diagnostics[offset : offset + 100],
+            on_conflict="match_id,check_date",
+            return_representation=False,
+            retry_on_timeout=True,
+        )
+    return len(diagnostics)
 
 
 def write_github_summary(match_day: date, summary: dict[str, Any]) -> None:
@@ -798,6 +1051,16 @@ def write_github_summary(match_day: date, summary: dict[str, Any]) -> None:
         f"{league_id}: {league_labels.get(league_id, 'Bilinmeyen lig')}"
         for league_id in summary["leagues_missing_from_iddaa_catalogue"]
     ) or "Yok"
+    diagnostic_labels = {
+        "odds_available": "Oran bulundu",
+        "competition_not_mapped": "Lig IdDaa kataloğunda eşleşmedi",
+        "no_events_for_league": "Bültende lig maçı yok",
+        "fixture_not_in_iddaa_bulletin": "Maç bültende listelenmemiş",
+        "event_fixture_match_failed": "Bülten maçı fikstürle eşleşmedi",
+        "event_without_priced_markets": "Eşleşen maçta fiyatlı market yok",
+        "quote_without_priced_markets": "Kayıtlı oran anlığında fiyatlı market yok",
+        "odds_import_failed": "Oran alma adımı başarısız",
+    }
     lines = [
         "## IdDaa oran kapsamı",
         f"- Tarih: {match_day.isoformat()}",
@@ -805,7 +1068,14 @@ def write_github_summary(match_day: date, summary: dict[str, Any]) -> None:
         f"- Kaydedilen oran anlıkları: {summary['quotes_saved']}",
         f"- Eşleşmeyen: {summary['events_unmatched']}",
         f"- Katalogda eşleşmeyen lig ID'leri: {missing_leagues}",
+        f"- Maç başına neden kaydı: {summary.get('diagnostics_saved', 0)}",
     ]
+    if summary.get("diagnostic_reasons"):
+        lines.extend(
+            "- Tanı: "
+            f"{diagnostic_labels.get(reason, reason)} — {count} maç"
+            for reason, count in sorted(summary["diagnostic_reasons"].items())
+        )
     if summary["unmatched_details"]:
         lines.extend([
             "",
@@ -884,6 +1154,16 @@ def main() -> None:
         except Exception:
             LOG.exception("IdDaa odds import failed (attempt %s/%s)", attempt, args.retries)
             if attempt == args.retries:
+                try:
+                    stored = record_failed_odds_import(
+                        db, match_day=match_day, error_type="provider_or_transport_error"
+                    )
+                    LOG.error(
+                        "Stored failed odds-check diagnostics for %s uncovered fixtures",
+                        stored,
+                    )
+                except Exception:
+                    LOG.exception("Could not persist failed odds-import diagnostics")
                 raise
             time.sleep(30 * attempt)
 
