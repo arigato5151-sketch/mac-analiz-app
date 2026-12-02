@@ -226,12 +226,12 @@ def build_report() -> str:
         f"Çalıştırma: {run_url}",
     ]
 
-    step_lines = _api_step_statuses(
-        repo,
-        run_id,
-        os.getenv("GITHUB_TOKEN", ""),
+    step_lines = (
+        []
+        if successful
+        else _api_step_statuses(repo, run_id, os.getenv("GITHUB_TOKEN", ""))
     )
-    if not step_lines:
+    if not step_lines and not successful:
         try:
             steps = json.loads(os.getenv("STEP_RESULTS_JSON", "{}"))
         except ValueError:
@@ -243,13 +243,21 @@ def build_report() -> str:
                     step_lines.append(f"{_translated_name(name)}: {_translated_status(outcome)}")
     if step_lines:
         lines.extend(["\nİş ve adım sonuçları:", *step_lines])
+    elif successful:
+        lines.append("Adım durumu: İş akışı tamamlandı.")
 
     summary_path = os.getenv("GITHUB_STEP_SUMMARY", "")
     if summary_path and os.path.isfile(summary_path):
         try:
             summary = open(summary_path, encoding="utf-8").read().strip()
             if summary:
-                lines.extend(["\nİş akışı özeti:", summary[-1200:]])
+                marker = "## Günlük Telegram raporu"
+                report_start = summary.rfind(marker)
+                if report_start >= 0:
+                    summary = summary[report_start:]
+                else:
+                    summary = summary[-1800:]
+                lines.extend(["\nGünlük veri ayrıntıları:", summary[-2500:]])
         except OSError as exc:
             LOG.warning("Could not read workflow summary: %s", exc)
 
