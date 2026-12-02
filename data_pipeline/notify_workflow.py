@@ -208,6 +208,16 @@ def _api_step_statuses(repo: str, run_id: str, token: str) -> list[str]:
     return result
 
 
+def _summary_section(summary: str, heading: str) -> str:
+    """Extract one GitHub job-summary section without unrelated step output."""
+    start = summary.rfind(heading)
+    if start < 0:
+        return ""
+    end = summary.find("\n## ", start + len(heading))
+    section = summary[start:] if end < 0 else summary[start:end]
+    return section.rstrip()
+
+
 def build_report() -> str:
     status = os.getenv("WORKFLOW_STATUS", "unknown").strip().lower()
     successful = status == "success"
@@ -251,13 +261,16 @@ def build_report() -> str:
         try:
             summary = open(summary_path, encoding="utf-8").read().strip()
             if summary:
-                marker = "## Günlük Telegram raporu"
-                report_start = summary.rfind(marker)
-                if report_start >= 0:
-                    summary = summary[report_start:]
-                else:
-                    summary = summary[-1800:]
-                lines.extend(["\nGünlük veri ayrıntıları:", summary[-2500:]])
+                odds_details = _summary_section(summary, "## IdDaa oran kapsamı")
+                daily_report = _summary_section(summary, "## Günlük Telegram raporu")
+                if odds_details:
+                    lines.extend(
+                        ["\nIdDaa bülten eşleşme ayrıntısı:", odds_details[:1100]]
+                    )
+                if daily_report:
+                    lines.extend(["\nGünlük veri ayrıntıları:", daily_report[:2100]])
+                if not odds_details and not daily_report:
+                    lines.extend(["\nİş akışı özeti:", summary[-1800:]])
         except OSError as exc:
             LOG.warning("Could not read workflow summary: %s", exc)
 
