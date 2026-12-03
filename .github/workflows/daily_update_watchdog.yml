@@ -1,0 +1,40 @@
+name: Günlük iş akışı sağlık kontrolü
+
+on:
+  schedule:
+    - cron: "25 2-4 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: daily-update-watchdog
+  cancel-in-progress: false
+
+jobs:
+  recover_missing_run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Günlük iş akışını gerekirse bir kez başlat
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          today_utc="$(date -u +%F)"
+          run_count="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/daily_update.yml/runs?created=${today_utc}..${today_utc}&per_page=100" \
+            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] | length')"
+
+          echo "UTC ${today_utc} tarihinde günlük iş akışı çalıştırma sayısı: ${run_count}"
+
+          if [[ "${run_count}" -gt 0 ]]; then
+            echo "Günlük iş akışı zaten başlamış; yinelenen çalışma başlatılmayacak."
+            exit 0
+          fi
+
+          echo "Zamanlanmış tetikleme bulunamadı; günlük iş akışı yedek olarak başlatılıyor."
+          gh workflow run daily_update.yml --ref main -f ai_only=false
