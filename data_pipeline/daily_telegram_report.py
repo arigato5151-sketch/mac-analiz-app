@@ -12,7 +12,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from config.settings import get_settings
+from config.settings import get_supabase_admin_settings
 from data_pipeline.fetch_iddaa_odds import (
     IDDAA_COMPETITION_IDS,
     IDDAA_COMPETITION_REFS,
@@ -362,7 +362,7 @@ def collect_daily_report(
 
 
 def main() -> None:
-    settings = get_settings()
+    settings = get_supabase_admin_settings()
     db = SupabaseRestClient(settings.supabase_url, settings.supabase_service_role_key)
     report = collect_daily_report(db)
     print(report)
