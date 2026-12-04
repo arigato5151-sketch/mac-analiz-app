@@ -487,6 +487,7 @@ def main() -> None:
     settings = get_settings()
     api = ApiFootballClient(settings.api_football_key)
     db = SupabaseRestClient(settings.supabase_url, settings.supabase_service_role_key)
+    stale_fixture_reconciliations = 0
     if args.date:
         summary = sync_results(api, db, match_date=args.date)
         evaluation = evaluate_completed_predictions(
@@ -500,6 +501,7 @@ def main() -> None:
             coupon_settlement = {"available": False, "error": str(exc)}
     else:
         today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
+        stale_fixture_reconciliations = reconcile_stale_active_fixtures(api, db)
         summary = sync_recent_results(
             api,
             db,
@@ -523,6 +525,7 @@ def main() -> None:
             "sync": asdict(summary),
             "evaluation": evaluation,
             "ai_coupon_settlement": coupon_settlement,
+            "stale_fixture_reconciliations": stale_fixture_reconciliations,
             "api": diagnostics,
         }
     )
