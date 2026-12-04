@@ -67,7 +67,15 @@ def load_evaluated_prediction_results(
         filters=filters,
         order="match_date.asc,match_id.asc,predicted_at.asc,prediction_id.asc",
     )
-    match_ids = sorted({int(row["match_id"]) for row in records if row.get("match_id") is not None})
+    return records
+
+
+@st.cache_data(ttl=900, max_entries=8, show_spinner="Tahmin öncesi IdDaa oranları yükleniyor…")
+def load_iddaa_market_history(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """Load historical odds only when the user asks for the market comparison."""
+    match_ids = sorted(
+        {int(row["match_id"]) for row in records if row.get("match_id") is not None}
+    )
     quotes_by_match: dict[int, list[tuple[pd.Timestamp, dict[str, Any]]]] = {}
     db = get_db()
     try:
@@ -76,28 +84,40 @@ def load_evaluated_prediction_results(
             quotes = db.select_all(
                 "odds_quote_history",
                 columns="match_id,odds,captured_at",
-                filters={"bookmaker": "eq.iddaa.com", "match_id": f"in.({','.join(map(str, batch))})"},
+                filters={
+                    "bookmaker": "eq.iddaa.com",
+                    "match_id": f"in.({','.join(map(str, batch))})",
+                },
                 order="match_id.asc,captured_at.asc,id.asc",
             )
             for quote in quotes:
-                captured_at = pd.to_datetime(quote.get("captured_at"), utc=True, errors="coerce")
+                captured_at = pd.to_datetime(
+                    quote.get("captured_at"), utc=True, errors="coerce"
+                )
                 if pd.isna(captured_at):
                     continue
-                quotes_by_match.setdefault(int(quote["match_id"]), []).append((captured_at, quote.get("odds") or {}))
+                quotes_by_match.setdefault(int(quote["match_id"]), []).append(
+                    (captured_at, quote.get("odds") or {})
+                )
     except Exception:
-        return records
-    for record in records:
-        predicted_at = pd.to_datetime(record.get("predicted_at"), utc=True, errors="coerce")
-        record["iddaa_market_probs"] = {}
-        record["iddaa_quote_history_available"] = True
-        if pd.isna(predicted_at):
-            continue
-        candidates = quotes_by_match.get(int(record["match_id"]), [])
-        for captured_at, payload in reversed(candidates):
-            if captured_at <= predicted_at:
-                record["iddaa_market_probs"] = iddaa_fair_probabilities(payload)
-                break
-    return records
+        return [
+            row | {"iddaa_market_probs": {}} for row in records
+        ], False
+
+    enriched: list[dict[str, Any]] = []
+    for row in records:
+        record = row | {"iddaa_market_probs": {}}
+        predicted_at = pd.to_datetime(
+            record.get("predicted_at"), utc=True, errors="coerce"
+        )
+        if not pd.isna(predicted_at):
+            candidates = quotes_by_match.get(int(record["match_id"]), [])
+            for captured_at, payload in reversed(candidates):
+                if captured_at <= predicted_at:
+                    record["iddaa_market_probs"] = iddaa_fair_probabilities(payload)
+                    break
+        enriched.append(record)
+    return enriched, True
 
 
 @st.cache_data(ttl=900, show_spinner="Zaman damgalı gölge tahminler yükleniyor…")
@@ -524,31 +544,39 @@ def render_performance() -> None:
                 )
     st.caption("Tahmin ufku, tahminin kaydedildiği an ile maç başlangıcı arasındaki süredir. ‘Sezon bilinmiyor’ satırları sezon alanı eski maç kayıtlarında bulunmadığı için oluşabilir; bu kayıtlar takvim yılına göre tahmin edilmez.")
     st.markdown("#### Model ile tahmin anındaki IdDaa piyasası")
-    if not selected[0].get("iddaa_quote_history_available", True):
-        st.info("Tarihsel oran kayıtlarına şu an erişilemiyor; karşılaştırma oluşturulamadı.")
-    else:
-        comparison, covered_matches = model_vs_iddaa_rows(selected)
-        st.caption(
-            f"Aynı maç ve pazarlar karşılaştırılır; yalnızca tahmin zamanında veya öncesinde yakalanmış IdDaa oranları kullanılır. "
-            f"Oran kapsamı: {covered_matches}/{len({int(row['match_id']) for row in selected if row.get('match_id') is not None})} maç. "
-            "Oranların marjı her markette normalize edilmiştir. Fark sütunlarında negatif değer model lehinedir; bu ölçüler bahis getirisi değildir."
-        )
-        if comparison.empty:
-            st.info("Seçili maçlarda tahmin zamanından önce yakalanmış, karşılaştırılabilir IdDaa oranı bulunamadı.")
+    st.caption(
+        "Tarihsel oranlar bu karşılaştırma istendiğinde yüklenir; ana performans ölçümleri "
+        "oran arşivinin yüklenmesini beklemez."
+    )
+    if st.button("Tahmin öncesi oran karşılaştırmasını yükle", key="load_performance_market_comparison"):
+        st.session_state["performance_market_comparison_requested"] = True
+    if st.session_state.get("performance_market_comparison_requested"):
+        comparison_records, history_available = load_iddaa_market_history(selected)
+        if not history_available:
+            st.info("Tarihsel oran kayıtlarına şu an erişilemiyor; karşılaştırma oluşturulamadı.")
         else:
-            st.dataframe(
-                comparison,
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Model Brier": st.column_config.NumberColumn(format="%.3f"),
-                    "IdDaa Brier": st.column_config.NumberColumn(format="%.3f"),
-                    "Brier farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
-                    "Model log-loss": st.column_config.NumberColumn(format="%.3f"),
-                    "IdDaa log-loss": st.column_config.NumberColumn(format="%.3f"),
-                    "Log-loss farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
-                },
+            comparison, covered_matches = model_vs_iddaa_rows(comparison_records)
+            st.caption(
+                f"Aynı maç ve pazarlar karşılaştırılır; yalnızca tahmin zamanında veya öncesinde yakalanmış IdDaa oranları kullanılır. "
+                f"Oran kapsamı: {covered_matches}/{len({int(row['match_id']) for row in selected if row.get('match_id') is not None})} maç. "
+                "Oranların marjı her markette normalize edilmiştir. Fark sütunlarında negatif değer model lehinedir; bu ölçüler bahis getirisi değildir."
             )
+            if comparison.empty:
+                st.info("Seçili maçlarda tahmin zamanından önce yakalanmış, karşılaştırılabilir IdDaa oranı bulunamadı.")
+            else:
+                st.dataframe(
+                    comparison,
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "Model Brier": st.column_config.NumberColumn(format="%.3f"),
+                        "IdDaa Brier": st.column_config.NumberColumn(format="%.3f"),
+                        "Brier farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
+                        "Model log-loss": st.column_config.NumberColumn(format="%.3f"),
+                        "IdDaa log-loss": st.column_config.NumberColumn(format="%.3f"),
+                        "Log-loss farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
+                    },
+                )
     st.markdown("#### Zaman damgalı gölge tahminler")
     try:
         shadow_records = load_forecast_evaluation_results(

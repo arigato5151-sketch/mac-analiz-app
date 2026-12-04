@@ -119,5 +119,23 @@ def render_archive() -> None:
         "away_shots_on_target": "Dep isabetli şut", "home_possession": "Ev topa sahip olma %",
         "away_possession": "Dep topa sahip olma %",
     }
+    coverage_fields = {
+        "xG": ("home_xg", "away_xg"),
+        "xA": ("home_xa", "away_xa"),
+        "Korner": ("home_corners", "away_corners"),
+        "Şut": ("home_shots", "away_shots"),
+        "İsabetli şut": ("home_shots_on_target", "away_shots_on_target"),
+        "Topa sahip olma": ("home_possession", "away_possession"),
+    }
+    coverage = [
+        f"{label} {int(matches[list(fields)].notna().all(axis=1).sum())}/{len(matches)} maç"
+        for label, fields in coverage_fields.items()
+    ]
     st.caption(f"{total:,} maç · {page} / {page_count} sayfa")
-    st.dataframe(matches[columns].rename(columns=labels), width="stretch", hide_index=True)
+    st.caption("Bu sayfadaki istatistik kapsamı: " + " · ".join(coverage) + ". Eksik değerler — ile gösterilir.")
+    display_matches = matches[columns].rename(columns=labels).copy()
+    stat_columns = [labels[column] for fields in coverage_fields.values() for column in fields]
+    display_matches[stat_columns] = display_matches[stat_columns].where(
+        display_matches[stat_columns].notna(), "—"
+    )
+    st.dataframe(display_matches, width="stretch", hide_index=True)
