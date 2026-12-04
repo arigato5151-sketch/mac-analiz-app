@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "supabase": {
+      "type": "http",
+      "url": "https://mcp.supabase.com/mcp?project_ref=pwctasxakqdxzlnqtaxf&read_only=true&features=database,docs",
+      "headers": {
+        "Authorization": "Bearer ${SUPABASE_ACCESS_TOKEN}"
+      },
+      "tools": [
+        "list_tables",
+        "list_extensions",
+        "list_migrations",
+        "execute_sql",
+        "search_docs"
+      ]
+    }
+  }
+}

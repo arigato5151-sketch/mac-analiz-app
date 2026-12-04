@@ -21,6 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.odds_quality import total_market_key
+from app.auth import render_auth_sidebar
 from app.archive_data import count_completed_match_history, load_completed_match_history
 from app.archive import render_archive
 from app.forecast import (
@@ -2121,6 +2122,7 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
 
 
 if __name__ == '__main__':
+    render_auth_sidebar()
     st.markdown("<section class='hero'><div class='hero-kicker'>Günlük karşılaşmalar · iddaa marketleri</div><h1>Maç Merkezi</h1><p>Maçları inceleyin, marketleri karşılaştırın ve maç istatistikleri arşivine ulaşın.</p></section>", unsafe_allow_html=True)
     today = datetime.now(ISTANBUL).date()
     # Keep a user's manually selected day during normal reruns, but advance it
