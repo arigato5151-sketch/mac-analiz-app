@@ -9,6 +9,13 @@
   (Türkiye saatiyle 01:18) çalışır. Fikstür, IdDaa oranı ve sonuç verisini
   günceller; bu, Windows işlerine ek bir yedek çalışmadır. İş akışı ayrıca
   GitHub Actions içinden elle başlatılabilir.
+- `Günlük iş akışı sağlık kontrolü` 02:25, 03:25 ve 04:25 UTC'de (Türkiye
+  saatiyle 05:25, 06:25 ve 07:25) o UTC gününde günlük iş akışının çalışıp
+  çalışmadığını denetler. Hiç çalıştırma kaydı yoksa `daily_update.yml` bir kez
+  yedek olarak başlatılır; zamanlanmış ya da elle başlatılmış bir çalışma varsa
+  ikinci kez tetiklenmez. Bu kontrol yalnızca hiç başlamamış akışları toparlar;
+  başlamış fakat adım hatasıyla bitmiş işleri yeniden denemez. GitHub Actions
+  izinlerinde `actions: write` bu yedek tetikleme için gereklidir.
 - Gece AI işi bütün yakın fikstürlerin Poisson tahminlerini önbelleğe yazar,
   ancak AI yorumlarını yalnızca Türkiye saatine göre o gün oynanacak maçlar
   için üretir. Groq, NVIDIA NIM ve Google Gemini sırasıyla yedeklenir. Kota veya
