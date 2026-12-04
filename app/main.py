@@ -43,6 +43,7 @@ from app.ai_match_analysis import (
     confirmed_lineup_context,
     generate_ai_coupon_variants,
     iddaa_odds_revision,
+    _model_markets,
     previous_lineup_context,
     previous_match_ids_for_fixture,
 )
@@ -1721,52 +1722,97 @@ def render_auto_coupon(
     for row in upcoming_records:
         match_id = int(row["id"])
         cached = _cached_analysis_for_match(analyses_by_id.get(match_id), row)
-        if not cached or not isinstance(cached.get("ai_analysis"), str):
+        if not cached or not str(cached.get("ai_analysis") or "").strip():
             continue
         latest_quote = quote_by_id.get(match_id)
-        if cached.get("commentary_odds_revision") != iddaa_odds_revision(latest_quote):
+        forecast = cached.get("forecast")
+        if not isinstance(forecast, dict) or not isinstance(forecast.get("score_matrix"), list):
             continue
+        commentary_odds_current = (
+            cached.get("commentary_odds_revision") == iddaa_odds_revision(latest_quote)
+        )
         risk_selections = cached.get("ai_risk_selections")
         if not isinstance(risk_selections, dict):
-            continue
+            risk_selections = {}
         home_name, away_name = str(row["home_name"]), str(row["away_name"])
-        market_map: dict[str, dict[str, Any]] = {}
+        saved_reasons: dict[str, str] = {}
         for profile in ("low", "medium"):
-            for selection in risk_selections.get(profile, []):
+            profile_selections = risk_selections.get(profile, [])
+            if not isinstance(profile_selections, list):
+                continue
+            for selection in profile_selections:
                 if not isinstance(selection, dict):
                     continue
                 market = str(selection.get("market", "")).strip()
-                settlement = describe_coupon_market(
-                    market,
-                    home_name=home_name,
-                    away_name=away_name,
-                    home_team_id=int(row["home_team_id"]),
-                    away_team_id=int(row["away_team_id"]),
-                )
                 try:
                     probability = float(selection["model_probability"])
                 except (KeyError, TypeError, ValueError):
                     continue
-                if not market or settlement is None or not 0 < probability < 1:
-                    continue
-                candidate_id = (
-                    f"{match_id}:"
-                    f"{hashlib.sha256(market.encode('utf-8')).hexdigest()[:16]}"
+                if market and 0 < probability < 1:
+                    saved_reasons[market] = str(selection.get("reason", ""))[:300]
+
+        # Build a compact, verified market menu from the persisted model forecast.
+        # AI commentary remains the reasoning input; cached risk picks are only hints.
+        model_markets = _model_markets(forecast, home_name, away_name)
+        by_family: dict[str, dict[str, dict[str, Any]]] = {"low": {}, "medium": {}}
+        for market, raw_probability in model_markets.items():
+            try:
+                probability = float(raw_probability)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(probability) or not 0 < probability < 1:
+                continue
+            settlement = describe_coupon_market(
+                market,
+                home_name=home_name,
+                away_name=away_name,
+                home_team_id=int(row["home_team_id"]),
+                away_team_id=int(row["away_team_id"]),
+            )
+            if settlement is None:
+                continue
+            family = coupon_market_family(settlement)
+            candidate = {
+                "market": market,
+                "market_family": family,
+                "probability": probability,
+                "reason": saved_reasons.get(market, ""),
+                "settlement": settlement,
+                "profiles": [],
+            }
+            if probability >= 0.60:
+                by_family["low"].setdefault(family, {})[market] = candidate
+            if 0.30 <= probability <= 0.72:
+                by_family["medium"].setdefault(family, {})[market] = candidate
+
+        market_map: dict[str, dict[str, Any]] = {}
+        for profile, family_markets in by_family.items():
+            for family, candidates in family_markets.items():
+                # Keep one option per market family and profile to keep the AI
+                # request small while preserving several distinct match scenarios.
+                ranked = sorted(
+                    candidates.values(),
+                    key=lambda item: (
+                        item["probability"]
+                        if profile == "low"
+                        else -abs(item["probability"] - 0.55)
+                    ),
+                    reverse=profile == "low",
                 )
-                candidate = market_map.setdefault(
-                    candidate_id,
-                    {
-                        "candidate_id": candidate_id,
-                        "market": market,
-                        "market_family": coupon_market_family(settlement),
-                        "probability": probability,
-                        "reason": str(selection.get("reason", ""))[:300],
-                        "settlement": settlement,
-                        "profiles": [],
-                    },
-                )
-                if profile not in candidate["profiles"]:
-                    candidate["profiles"].append(profile)
+                for candidate in ranked[:1]:
+                    candidate_id = (
+                        f"{match_id}:"
+                        f"{hashlib.sha256(candidate['market'].encode('utf-8')).hexdigest()[:16]}"
+                    )
+                    existing = market_map.get(candidate_id)
+                    if existing is None:
+                        candidate = dict(candidate)
+                        candidate["candidate_id"] = candidate_id
+                        candidate["profiles"] = [profile]
+                        market_map[candidate_id] = candidate
+                    elif profile not in existing["profiles"]:
+                        existing["profiles"].append(profile)
+
         if market_map:
             eligible_matches.append(
                 {
@@ -1774,20 +1820,34 @@ def render_auto_coupon(
                     "match": f"{home_name} – {away_name}",
                     "kickoff": row["kickoff"].isoformat(),
                     "commentary": cached["ai_analysis"],
+                    "commentary_odds_current": commentary_odds_current,
+                    "current_iddaa_quote_available": latest_quote is not None,
                     "markets": list(market_map.values()),
                 }
             )
 
-    if len(eligible_matches) < legs:
+    low_profile_matches = sum(
+        any("low" in market.get("profiles", []) for market in match["markets"])
+        for match in eligible_matches
+    )
+    medium_profile_matches = sum(
+        any("medium" in market.get("profiles", []) for market in match["markets"])
+        for match in eligible_matches
+    )
+    if low_profile_matches < legs or medium_profile_matches < legs:
         st.warning(
-            f"Üç kupon hazırlamak için en az {legs} maçta güncel, önceden hazırlanmış AI yorumu "
-            f"ve doğrulanmış seçim gerekir. Şu anda {len(eligible_matches)} uygun maç var."
+            f"Üç kupon için temkinli ve dengeli profillerin her birinde en az {legs} farklı maç gerekir. "
+            f"Şu anda temkinli: {low_profile_matches}, dengeli: {medium_profile_matches}."
         )
     google_api_key = get_optional_setting("GOOGLE_API_KEY")
     google_model = get_optional_setting("GOOGLE_MODEL", "gemini-3.8-flash")
     if not google_api_key:
         st.info("AI kupon üretimi için uygulama sunucusunda GOOGLE_API_KEY ayarlanmalı.")
-    can_generate = len(eligible_matches) >= legs and bool(google_api_key)
+    can_generate = (
+        low_profile_matches >= legs
+        and medium_profile_matches >= legs
+        and bool(google_api_key)
+    )
     generation_signature = hashlib.sha256(
         json.dumps(
             {
@@ -1797,6 +1857,10 @@ def render_auto_coupon(
                     {
                         "match_id": match["match_id"],
                         "commentary": match["commentary"],
+                        "commentary_odds_current": match["commentary_odds_current"],
+                        "current_iddaa_quote_available": match[
+                            "current_iddaa_quote_available"
+                        ],
                         "markets": [
                             (item["candidate_id"], item["probability"])
                             for item in match["markets"]

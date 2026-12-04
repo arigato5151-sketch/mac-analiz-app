@@ -1848,7 +1848,7 @@ def _validate_risk_selections(
 def generate_ai_coupon_variants(
     context: dict[str, Any], *, api_key: str, model: str = "gemini-3.8-flash"
 ) -> list[dict[str, Any]]:
-    """Compose three coupons from cached match commentary and prevalidated picks."""
+    """Compose three coupons by interpreting cached commentary and model markets."""
     matches = context.get("matches")
     if not isinstance(matches, list) or not matches:
         raise MatchAnalysisAIError("Kupon için önceden hazırlanmış maç yorumları bulunamadı.")
@@ -1901,6 +1901,10 @@ def generate_ai_coupon_variants(
                     "kickoff": str(match.get("kickoff", ""))[:40],
                     # This is already saved commentary; the prompt forbids rewriting it.
                     "existing_commentary": str(match.get("commentary", ""))[:1800],
+                    "commentary_odds_current": bool(match.get("commentary_odds_current")),
+                    "current_iddaa_quote_available": bool(
+                        match.get("current_iddaa_quote_available")
+                    ),
                     "available_ai_and_model_selections": valid_markets,
                 }
             )
@@ -1914,10 +1918,13 @@ def generate_ai_coupon_variants(
         "historical_coupon_performance": context.get("historical_performance") or [],
     }
     instructions = (
-        "Yalnızca bu JSON içindeki önceden hazırlanmış maç yorumlarını, seçimleri ve geçmiş kupon "
-        "performans özetini kullan. Mevcut maç yorumlarını yeniden yazma veya değiştirme; bunları "
-        "yalnızca maçları ve seçim gerekçelerini karşılaştırmak için oku. Haber, sakatlık, oran, "
-        "oyuncu ya da yeni olasılık uydurma. Sadece available_ai_and_model_selections listesindeki "
+        "Yalnızca bu JSON içindeki önceden hazırlanmış maç yorumlarını, model marketlerini ve geçmiş kupon "
+        "performans özetini kullan. Her yorumun senaryosunu oku; available_ai_and_model_selections "
+        "içindeki marketleri bu senaryoya ve kayıtlı model olasılıklarına göre değerlendirip kuponları "
+        "oluştur. Mevcut maç yorumlarını yeniden yazma veya değiştirme. commentary_odds_current false "
+        "veya current_iddaa_quote_available false ise yorumdaki eski oran bilgisini tamamen yok say; "
+        "oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
+        "aynen kullan. Sadece available_ai_and_model_selections listesindeki "
         "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam üç farklı kupon "
         "üret: variant değerleri low_risk, balanced, mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
