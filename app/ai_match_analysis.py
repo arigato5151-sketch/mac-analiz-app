@@ -1953,67 +1953,108 @@ def generate_ai_coupon_variants(
         raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini JSON olarak döndürmedi.") from exc
 
     coupons = payload.get("coupons") if isinstance(payload, dict) else None
-    if not isinstance(coupons, list) or len(coupons) != 3:
-        raise MatchAnalysisAIError("Yapay zekâ üç geçerli kupon alternatifi oluşturmadı.")
+    if not isinstance(coupons, list):
+        raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini liste olarak döndürmedi.")
     expected_variants = {"low_risk", "balanced", "mixed"}
-    variants: set[str] = set()
+    variant_order = ("low_risk", "balanced", "mixed")
+    requested_legs = int(context.get("requested_legs", 5))
+    variants_by_name: dict[str, dict[str, Any]] = {}
+    for coupon in coupons:
+        if isinstance(coupon, dict):
+            variant = str(coupon.get("variant", "")).strip()
+            if variant in expected_variants and variant not in variants_by_name:
+                variants_by_name[variant] = coupon
+
+    def candidate_is_valid_for(candidate: dict[str, Any], variant: str) -> bool:
+        profiles = candidate.get("profiles", [])
+        probability = float(candidate["probability"])
+        if variant == "low_risk":
+            return "low" in profiles and probability >= 0.60
+        if variant == "balanced":
+            return "medium" in profiles and 0.30 <= probability <= 0.72
+        return bool(profiles)
+
+    fallback_pool: dict[str, list[dict[str, Any]]] = {}
+    for variant in variant_order:
+        fallback_pool[variant] = sorted(
+            [item for item in allowed.values() if candidate_is_valid_for(item, variant)],
+            key=(
+                (lambda item: -float(item["probability"]))
+                if variant == "low_risk"
+                else (lambda item: abs(float(item["probability"]) - (0.55 if variant == "balanced" else 0.60)))
+            ),
+        )
+        if len({item["match_id"] for item in fallback_pool[variant]}) < requested_legs:
+            raise MatchAnalysisAIError(
+                f"{variant} profili için {requested_legs} farklı maçta yeterli model tahmini yok."
+            )
+
     signatures: set[tuple[str, ...]] = set()
     validated: list[dict[str, Any]] = []
-    requested_legs = int(context.get("requested_legs", 5))
-    for coupon in coupons:
-        if not isinstance(coupon, dict):
-            continue
-        variant = str(coupon.get("variant", "")).strip()
-        picks = coupon.get("picks")
-        if variant not in expected_variants or variant in variants or not isinstance(picks, list):
-            continue
-        validated_picks: list[dict[str, Any]] = []
-        used_candidates: set[str] = set()
-        used_matches: set[int] = set()
-        for pick in picks:
+    for variant in variant_order:
+        ai_coupon = variants_by_name.get(variant, {})
+        ai_picks = ai_coupon.get("picks", [])
+        if not isinstance(ai_picks, list):
+            ai_picks = []
+        preferred: list[tuple[dict[str, Any], str]] = []
+        for pick in ai_picks:
             if not isinstance(pick, dict):
                 continue
-            candidate_id = str(pick.get("candidate_id", "")).strip()
-            candidate = allowed.get(candidate_id)
+            candidate = allowed.get(str(pick.get("candidate_id", "")).strip())
             reason = str(pick.get("reason", "")).strip()
-            if (
-                candidate is None
-                or candidate_id in used_candidates
-                or candidate["match_id"] in used_matches
-                or not reason
-            ):
+            if candidate and reason and candidate_is_valid_for(candidate, variant):
+                preferred.append((candidate, reason[:300]))
+
+        pool = fallback_pool[variant]
+        coupon_picks: list[dict[str, Any]] | None = None
+        max_attempts = max(1, len(pool))
+        for attempt in range(max_attempts):
+            if attempt == 0:
+                ordered = [item for item, _reason in preferred] + pool
+            else:
+                offset = attempt % len(pool)
+                ordered = pool[offset:] + pool[:offset] + [item for item, _reason in preferred]
+
+            selected: list[dict[str, Any]] = []
+            selected_ids: set[str] = set()
+            selected_matches: set[int] = set()
+            preferred_reasons = {
+                item["candidate_id"]: reason for item, reason in preferred
+            }
+            for candidate in ordered:
+                candidate_id = candidate["candidate_id"]
+                match_id = candidate["match_id"]
+                if candidate_id in selected_ids or match_id in selected_matches:
+                    continue
+                reason = preferred_reasons.get(candidate_id)
+                if not reason:
+                    reason = candidate.get("reason") or (
+                        "Eksik kupon ayağı kayıtlı model tahminleriyle tamamlandı; "
+                        f"model olasılığı %{float(candidate['probability']) * 100:.1f}."
+                    )
+                selected.append(
+                    candidate | {"ai_reason": str(reason)[:300], "status": "pending"}
+                )
+                selected_ids.add(candidate_id)
+                selected_matches.add(match_id)
+                if len(selected) == requested_legs:
+                    break
+
+            if len(selected) != requested_legs:
                 continue
-            probability = float(candidate["probability"])
-            profiles = candidate.get("profiles", [])
-            if variant == "low_risk" and "low" not in profiles:
-                continue
-            if variant == "balanced" and "medium" not in profiles:
-                continue
-            if variant == "low_risk" and probability < 0.60:
-                continue
-            if variant == "balanced" and not 0.30 <= probability <= 0.72:
-                continue
-            validated_picks.append(
-                candidate
-                | {
-                    "ai_reason": reason[:300],
-                    "status": "pending",
-                }
+            signature = tuple(sorted(selected_ids))
+            if signature not in signatures:
+                coupon_picks = selected
+                signatures.add(signature)
+                break
+
+        if coupon_picks is None:
+            raise MatchAnalysisAIError(
+                "Yapay zekâ geçersiz veya birbirini tekrarlayan kuponlar döndürdü; "
+                "üç farklı kupon için yeterli, ayrışan model seçeneği bulunamadı."
             )
-            used_candidates.add(candidate_id)
-            used_matches.add(candidate["match_id"])
-        if len(validated_picks) != requested_legs:
-            continue
-        signature = tuple(sorted(used_candidates))
-        if signature in signatures:
-            continue
-        signatures.add(signature)
-        variants.add(variant)
-        validated.append({"variant": variant, "picks": validated_picks})
-    if variants != expected_variants or len(validated) != 3:
-        raise MatchAnalysisAIError(
-            "Yapay zekâ geçersiz veya birbirini tekrar eden kupon döndürdü; kayıt yapılmadı."
-        )
+        validated.append({"variant": variant, "picks": coupon_picks})
+
     return validated
 
 
