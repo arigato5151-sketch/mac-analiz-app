@@ -28,12 +28,16 @@ def settle_pending_ai_coupons(
         "ai_coupon_runs",
         columns="id,status",
         filters={
-            "status": "eq.pending",
+            # Lost tickets can still have unsettled legs; continue resolving every
+            # pending selection even after the coupon itself has already lost.
+            "status": "in.(pending,lost)",
             "coupon_date": f"gte.{date.fromordinal(reference_day.toordinal() - lookback_days).isoformat()}",
         },
         order="id.asc",
     )
-    run_ids = [int(run["id"]) for run in runs]
+    run_status_by_id = {int(run["id"]): str(run.get("status") or "") for run in runs}
+    pending_run_count = sum(status == "pending" for status in run_status_by_id.values())
+    run_ids = list(run_status_by_id)
     selections: list[dict[str, Any]] = []
     for offset in range(0, len(run_ids), 100):
         chunk = run_ids[offset : offset + 100]
@@ -135,6 +139,9 @@ def settle_pending_ai_coupons(
 
     coupon_updates = 0
     for coupon_id, statuses in grouped.items():
+        # A lost ticket remains lost, but its remaining selections still settle.
+        if run_status_by_id.get(coupon_id) != "pending":
+            continue
         status = settled_coupon_status(statuses)
         if status == "pending":
             continue
@@ -145,7 +152,7 @@ def settle_pending_ai_coupons(
         )
         coupon_updates += 1
     return {
-        "pending_coupons_checked": len(runs),
+        "pending_coupons_checked": pending_run_count,
         "selections_settled": len(updates),
         "coupons_settled": coupon_updates,
     }
