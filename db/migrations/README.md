@@ -42,6 +42,8 @@ Migration `052_ai_coupon_tracking.sql` stores the three AI coupon variants and t
 
 Migration `053_match_odds_diagnostics.sql` stores one IdDaa odds-check result per fixture and Istanbul calendar day. It records whether priced markets were found, a stable reason code when they were not, provider event details, and the check timestamp. The table is service-role only; each new daily check upserts that day's row while retaining prior dates for trend and root-cause analysis.
 
+Migration `055_ai_coupon_two_variants.sql` limits newly generated AI coupons to the balanced and mixed profiles. The RPC accepts exactly those two variants; earlier saved cautious coupons remain available in history.
+
 Nightly analysis may use the previous 30 days of feedback as style guidance only after at least five votes are present. The pipeline passes aggregate helpful rate and fixed issue-code counts; it does not expose match IDs, session IDs, hashes, or comment text to Gemini. Feedback cannot alter model probabilities or match facts.
 
 The `Confirmed lineups refresh` workflow polls imminent fixtures. It resolves the IdDaa match to an API-Football fixture only when the competition, both home/away team names, kickoff window, and one-to-one candidate check all agree; ambiguous or partial lineups are skipped. API-Football documents lineups as typically appearing 20–40 minutes before kickoff, with competition-dependent coverage, so missing lineups are normal and are never inferred.

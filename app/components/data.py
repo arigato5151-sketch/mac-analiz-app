@@ -101,7 +101,7 @@ def submit_ai_coupon_runs(
     ai_model: str,
     coupons: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Persist three validated AI coupons through the bounded public RPC."""
+    """Persist two validated AI coupons through the bounded public RPC."""
     rows = get_db().rpc(
         "create_ai_coupon_runs",
         {
@@ -112,7 +112,7 @@ def submit_ai_coupon_runs(
             "p_coupons": coupons,
         },
     )
-    if len(rows) != 3:
+    if len(rows) != 2:
         raise DatabaseError("AI kupon kayıtları eksik veya tutarsız döndü.")
     return rows
 

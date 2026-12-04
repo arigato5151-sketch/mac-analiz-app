@@ -1848,7 +1848,7 @@ def _validate_risk_selections(
 def generate_ai_coupon_variants(
     context: dict[str, Any], *, api_key: str, model: str = "gemini-3.8-flash"
 ) -> list[dict[str, Any]]:
-    """Compose three coupons by interpreting cached commentary and model markets."""
+    """Compose balanced and mixed coupons by interpreting cached commentary."""
     matches = context.get("matches")
     if not isinstance(matches, list) or not matches:
         raise MatchAnalysisAIError("Kupon için önceden hazırlanmış maç yorumları bulunamadı.")
@@ -1925,14 +1925,14 @@ def generate_ai_coupon_variants(
         "veya current_iddaa_quote_available false ise yorumdaki eski oran bilgisini tamamen yok say; "
         "oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
         "aynen kullan. Sadece available_ai_and_model_selections listesindeki "
-        "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam üç farklı kupon "
-        "üret: variant değerleri low_risk, balanced, mixed olsun. Her kupon tam requested_legs "
+        "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam iki farklı kupon "
+        "üret: variant değerleri balanced ve mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
-        "kombinasyonları birbirinden farklı olsun. low_risk seçimlerinde öncelikle >=0.60 olasılıklı "
-        "adayları, balanced seçimlerinde 0.30-0.72 aralığını, mixed seçiminde iki grubu birlikte "
+        "kombinasyonları birbirinden farklı olsun. balanced seçimlerinde 0.30-0.72 olasılık "
+        "aralığındaki adayları; mixed seçiminde yorumla uyumlu farklı olasılık profillerini "
         "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
         "seçime mevcut yorum ve model olasılığına dayalı kısa reason ver; kesinlik veya kazanç "
-        "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"low_risk\","
+        "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"balanced\","
         "\"picks\":[{\"candidate_id\":\"...\",\"reason\":\"...\"}]}, ...]}"
     )
     raw = generate_match_analysis(
@@ -1955,8 +1955,8 @@ def generate_ai_coupon_variants(
     coupons = payload.get("coupons") if isinstance(payload, dict) else None
     if not isinstance(coupons, list):
         raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini liste olarak döndürmedi.")
-    expected_variants = {"low_risk", "balanced", "mixed"}
-    variant_order = ("low_risk", "balanced", "mixed")
+    expected_variants = {"balanced", "mixed"}
+    variant_order = ("balanced", "mixed")
     requested_legs = int(context.get("requested_legs", 5))
     variants_by_name: dict[str, dict[str, Any]] = {}
     for coupon in coupons:
@@ -1968,8 +1968,6 @@ def generate_ai_coupon_variants(
     def candidate_is_valid_for(candidate: dict[str, Any], variant: str) -> bool:
         profiles = candidate.get("profiles", [])
         probability = float(candidate["probability"])
-        if variant == "low_risk":
-            return "low" in profiles and probability >= 0.60
         if variant == "balanced":
             return "medium" in profiles and 0.30 <= probability <= 0.72
         return bool(profiles)
@@ -1979,9 +1977,9 @@ def generate_ai_coupon_variants(
         fallback_pool[variant] = sorted(
             [item for item in allowed.values() if candidate_is_valid_for(item, variant)],
             key=(
-                (lambda item: -float(item["probability"]))
-                if variant == "low_risk"
-                else (lambda item: abs(float(item["probability"]) - (0.55 if variant == "balanced" else 0.60)))
+                (lambda item: abs(float(item["probability"]) - 0.55))
+                if variant == "balanced"
+                else (lambda item: abs(float(item["probability"]) - 0.60))
             ),
         )
         if len({item["match_id"] for item in fallback_pool[variant]}) < requested_legs:
@@ -2051,7 +2049,7 @@ def generate_ai_coupon_variants(
         if coupon_picks is None:
             raise MatchAnalysisAIError(
                 "Yapay zekâ geçersiz veya birbirini tekrarlayan kuponlar döndürdü; "
-                "üç farklı kupon için yeterli, ayrışan model seçeneği bulunamadı."
+                "iki farklı kupon için yeterli, ayrışan model seçeneği bulunamadı."
             )
         validated.append({"variant": variant, "picks": coupon_picks})
 

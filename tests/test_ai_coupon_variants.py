@@ -22,13 +22,6 @@ def test_generate_ai_coupon_variants_uses_only_allowed_cached_candidates(monkeyp
     payload = {
         "coupons": [
             {
-                "variant": "low_risk",
-                "picks": [
-                    {"candidate_id": "low-1", "reason": "Yorumla uyumlu."},
-                    {"candidate_id": "low-2", "reason": "Model olasılığı yüksek."},
-                ],
-            },
-            {
                 "variant": "balanced",
                 "picks": [
                     {"candidate_id": "medium-1", "reason": "Dengeli senaryo."},
@@ -77,9 +70,9 @@ def test_generate_ai_coupon_variants_uses_only_allowed_cached_candidates(monkeyp
         api_key="server-only",
     )
 
-    assert len(result) == 3
-    assert {item["variant"] for item in result} == {"low_risk", "balanced", "mixed"}
-    assert [len(item["picks"]) for item in result] == [2, 2, 2]
+    assert len(result) == 2
+    assert {item["variant"] for item in result} == {"balanced", "mixed"}
+    assert [len(item["picks"]) for item in result] == [2, 2]
     assert all(pick["status"] == "pending" for item in result for pick in item["picks"])
     assert seen_context["matches"][0]["existing_commentary"] == "Mevcut yorum"
     assert "Maç özeti" not in seen_context["matches"][0]["existing_commentary"]
@@ -103,7 +96,7 @@ def test_generate_ai_coupon_variants_rejects_unsupported_or_duplicate_picks(monk
                     {"candidate_id": "allowed-2", "reason": "B"},
                 ],
             }
-            for name in ("low_risk", "balanced", "mixed")
+            for name in ("balanced", "mixed")
         ]
     }
     monkeypatch.setattr(

@@ -1716,7 +1716,7 @@ def render_auto_coupon(
             )
         )
     with c2:
-        st.caption("Tek AI isteği üç farklı profil hazırlar: temkinli, dengeli ve karma.")
+        st.caption("AI yorumları değerlendirerek dengeli ve karma iki kupon hazırlar.")
 
     eligible_matches: list[dict[str, Any]] = []
     for row in upcoming_records:
@@ -1826,26 +1826,23 @@ def render_auto_coupon(
                 }
             )
 
-    low_profile_matches = sum(
-        any("low" in market.get("profiles", []) for market in match["markets"])
-        for match in eligible_matches
-    )
     medium_profile_matches = sum(
         any("medium" in market.get("profiles", []) for market in match["markets"])
         for match in eligible_matches
     )
-    if low_profile_matches < legs or medium_profile_matches < legs:
+    mixed_profile_matches = len(eligible_matches)
+    if medium_profile_matches < legs or mixed_profile_matches < legs:
         st.warning(
-            f"Üç kupon için temkinli ve dengeli profillerin her birinde en az {legs} farklı maç gerekir. "
-            f"Şu anda temkinli: {low_profile_matches}, dengeli: {medium_profile_matches}."
+            f"İki kupon için dengeli profilde ve karma profilde en az {legs} farklı maç gerekir. "
+            f"Şu anda dengeli: {medium_profile_matches}, karma: {mixed_profile_matches}."
         )
     google_api_key = get_optional_setting("GOOGLE_API_KEY")
     google_model = get_optional_setting("GOOGLE_MODEL", "gemini-3.8-flash")
     if not google_api_key:
         st.info("AI kupon üretimi için uygulama sunucusunda GOOGLE_API_KEY ayarlanmalı.")
     can_generate = (
-        low_profile_matches >= legs
-        and medium_profile_matches >= legs
+        medium_profile_matches >= legs
+        and mixed_profile_matches >= legs
         and bool(google_api_key)
     )
     generation_signature = hashlib.sha256(
@@ -1853,6 +1850,7 @@ def render_auto_coupon(
             {
                 "date": selected_day.isoformat(),
                 "legs": legs,
+                "coupon_variant_set": ["balanced", "mixed"],
                 "matches": [
                     {
                         "match_id": match["match_id"],
@@ -1875,7 +1873,7 @@ def render_auto_coupon(
         ).encode("utf-8")
     ).hexdigest()
     if st.button(
-        "✨ Yapay zekâ ile 3 kupon oluştur",
+        "✨ Yapay zekâ ile 2 kupon oluştur",
         type="primary",
         disabled=not can_generate,
         width="stretch",
@@ -1970,7 +1968,7 @@ def render_auto_coupon(
         return
 
     variant_labels = {
-        "low_risk": "Daha temkinli",
+        "low_risk": "Temkinli (önceki kupon)",
         "balanced": "Dengeli",
         "mixed": "Karma",
     }
@@ -1980,9 +1978,9 @@ def render_auto_coupon(
         "lost": "Kupon tutmadı",
         "void": "Kupon geçersiz",
     }
-    cards = st.columns(3)
+    cards = st.columns(2)
     for index, coupon in enumerate(saved_coupons):
-        with cards[index % 3]:
+        with cards[index % 2]:
             with st.container(border=True):
                 st.markdown(f"#### {variant_labels.get(coupon['variant'], coupon['variant'])}")
                 created_at = pd.to_datetime(coupon["created_at"], utc=True).tz_convert(ISTANBUL)
@@ -2074,7 +2072,7 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
         "void": "Geçersiz",
     }
     variants = {
-        "low_risk": "Daha temkinli",
+        "low_risk": "Temkinli (önceki kupon)",
         "balanced": "Dengeli",
         "mixed": "Karma",
     }
@@ -2124,9 +2122,9 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
             if pd.notna(row.id)
         }
 
-    for offset in range(0, len(visible_coupons), 3):
-        columns = st.columns(3)
-        for column, coupon in zip(columns, visible_coupons[offset : offset + 3]):
+    for offset in range(0, len(visible_coupons), 2):
+        columns = st.columns(2)
+        for column, coupon in zip(columns, visible_coupons[offset : offset + 2]):
             with column:
                 with st.container(border=True):
                     status = str(coupon.get("status") or "pending")
