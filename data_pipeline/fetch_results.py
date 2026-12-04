@@ -222,7 +222,7 @@ def reconcile_stale_active_fixtures(
             "status": "in.(scheduled,live)",
             "match_date": f"lte.{(reference_time - STALE_ACTIVE_GRACE).isoformat()}",
         },
-        order="match_date.asc",
+        order="match_date.desc",
     )
     reconciled = 0
     for stale_match in stale_matches[:MAX_STALE_ACTIVE_RECONCILIATIONS]:
