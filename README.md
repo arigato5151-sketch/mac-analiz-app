@@ -106,3 +106,33 @@ korunur, eksik AI yorumları Actions çalışma günlüğünde raporlanır.
 
 Windows tarafındaki zamanlanmış görevler, hata takibi ve veri saklama ayrıntıları
 [`OPERATIONS.md`](OPERATIONS.md) dosyasındadır.
+
+## Supabase Auth ve VS Code MCP
+
+Uygulamanın kenar çubuğunda e-posta/parola ile giriş veya hesap oluşturma
+alanı bulunur. E-posta doğrulaması Supabase projesinde açıksa, doğrulama
+bağlantısını açtıktan sonra giriş yapın. Oturum belirteçleri Streamlit'in
+sunucu tarafındaki oturumunda tutulur; parola kaydedilmez. Ortak maç ekranları
+giriş yapılmadan kullanılmaya devam eder.
+
+Giriş yapan kullanıcılarla RLS kapsamlı PostgREST çağrısı gerektiğinde
+`app.components.data.get_authenticated_db()` kullanılmalıdır. Kullanıcı
+belirteci içeren bu istemci önbelleğe alınmamalıdır; mevcut herkese açık veri
+çağrıları `get_db()` üzerinden salt okunur kalır.
+
+Proje kökündeki `.mcp.json`, Supabase MCP'yi bu projeyle sınırlar,
+`read_only=true` kullanır ve yalnızca tablo/uzantı/migration listeleme, salt
+okunur SQL ve Supabase dokümantasyonu araçlarını etkinleştirir. OAuth oturumu
+kuruluş çapında daha geniş izin isteyebileceğinden, bu yapılandırma yerine
+`SUPABASE_ACCESS_TOKEN` ortam değişkeninde tutulan kapsamı dar bir Supabase
+PAT'i kullanır. Token'ı Supabase Dashboard'da oluştururken yalnızca bu projeyi,
+`Database: Read only` ve MCP migration listesini kullanmak için `Migrations:
+Read only` izinlerini seçin. Hiçbir `Read and write` izni veya başka proje seçmeyin.
+Token'ı sohbete ya da `.mcp.json` dosyasına yapıştırmayın; ortam değişkenini
+oluşturduktan sonra VS Code'u tamamen kapatıp yeniden açın ve Supabase MCP'yi
+başlatın. PAT kullanmak istemiyorsanız bağlantıyı başlatmayın; geniş izinli OAuth
+onayını vermeyin.
+Supabase Auth e-posta doğrulama bağlantısının uygulamanın doğru adresine
+dönmesi için Supabase Dashboard → Authentication → URL Configuration
+bölümünde Site URL ve Redirect URLs değerlerini yerel geliştirme adresine
+(`http://localhost:8501`) ve kullanılıyorsa dağıtım adresine göre ayarlayın.

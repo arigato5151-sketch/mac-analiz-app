@@ -13,7 +13,12 @@ import requests
 import streamlit as st
 
 from config.settings import get_public_supabase_settings
-from db.db_client import DatabaseError, PublicSupabaseRestClient
+from app.auth import get_auth_session
+from db.db_client import (
+    AuthenticatedSupabaseRestClient,
+    DatabaseError,
+    PublicSupabaseRestClient,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -25,6 +30,21 @@ def get_db() -> PublicSupabaseRestClient:
     return PublicSupabaseRestClient(
         settings.supabase_url,
         settings.supabase_anon_key,
+        timeout=min(settings.request_timeout_seconds, 10.0),
+        retry_total=1,
+    )
+
+
+def get_authenticated_db() -> AuthenticatedSupabaseRestClient:
+    """Create an uncached user-token client so Supabase RLS applies per user."""
+    session = get_auth_session()
+    if session is None:
+        raise PermissionError("Giriş yapmanız gerekiyor.")
+    settings = get_public_supabase_settings()
+    return AuthenticatedSupabaseRestClient(
+        settings.supabase_url,
+        settings.supabase_anon_key,
+        str(session["access_token"]),
         timeout=min(settings.request_timeout_seconds, 10.0),
         retry_total=1,
     )
