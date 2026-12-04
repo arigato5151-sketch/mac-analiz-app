@@ -500,6 +500,7 @@ def main() -> None:
             coupon_settlement = {"available": False, "error": str(exc)}
     else:
         today = datetime.now(ZoneInfo("Europe/Istanbul")).date()
+        stale_fixture_reconciliations = reconcile_stale_active_fixtures(api, db)
         summary = sync_recent_results(
             api,
             db,
@@ -523,6 +524,7 @@ def main() -> None:
             "sync": asdict(summary),
             "evaluation": evaluation,
             "ai_coupon_settlement": coupon_settlement,
+            "stale_fixture_reconciliations": locals().get("stale_fixture_reconciliations", 0),
             "api": diagnostics,
         }
     )
