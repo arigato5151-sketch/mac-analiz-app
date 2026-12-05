@@ -25,7 +25,9 @@ env:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Daily commentary is generated in provider-backed batches and may need
+    # over an hour when the fixture slate is large or providers are slow.
+    timeout-minutes: 120
     steps:
       - name: Depoyu hazırla
         uses: actions/checkout@v5
