@@ -1980,9 +1980,12 @@ def generate_ai_coupon_variants(
         "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam üç farklı kupon "
         "üret: variant değerleri low_risk, balanced, mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
-        "kombinasyonları birbirinden farklı olsun. low_risk seçimlerinde öncelikle >=0.60 olasılıklı "
-        "adayları, balanced seçimlerinde 0.30-0.72 aralığını, mixed seçiminde iki grubu birlikte "
-        "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
+        "kombinasyonları birbirinden farklı olsun. low_risk seçimleri en az 0.70, balanced "
+        "seçimleri 0.55-0.72 ve mixed seçimleri en az 0.50 model olasılıklı adaylardan oluşsun. "
+        "Geçmiş performans özetinde en az 10 sonuç bulunan market ailelerini karşılaştır; yakın "
+        "model olasılıklarında daha yüksek gözlenen tutma oranlı aileyi tercih et. mixed seçiminde "
+        "iki grubu birlikte değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model "
+        "olasılıklarıdır. Her "
         "seçime mevcut yorum ve model olasılığına dayalı kısa reason ver; kesinlik veya kazanç "
         "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"low_risk\","
         "\"picks\":[{\"candidate_id\":\"...\",\"reason\":\"...\"}]}, ...]}"
@@ -2011,7 +2014,7 @@ def generate_ai_coupon_variants(
     variants: set[str] = set()
     signatures: set[tuple[str, ...]] = set()
     validated: list[dict[str, Any]] = []
-    requested_legs = int(context.get("requested_legs", 5))
+    requested_legs = int(context.get("requested_legs", 2))
     for coupon in coupons:
         if not isinstance(coupon, dict):
             continue
@@ -2041,9 +2044,11 @@ def generate_ai_coupon_variants(
                 continue
             if variant == "balanced" and "medium" not in profiles:
                 continue
-            if variant == "low_risk" and probability < 0.60:
+            if variant == "low_risk" and probability < 0.70:
                 continue
-            if variant == "balanced" and not 0.30 <= probability <= 0.72:
+            if variant == "balanced" and not 0.55 <= probability <= 0.72:
+                continue
+            if variant == "mixed" and probability < 0.50:
                 continue
             validated_picks.append(
                 candidate

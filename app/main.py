@@ -1713,11 +1713,14 @@ def render_auto_coupon(
     with c1:
         legs = int(
             st.number_input(
-                "Her kupondaki maç sayısı", min_value=2, max_value=10, value=5, step=1
+                "Her kupondaki maç sayısı", min_value=2, max_value=10, value=2, step=1
             )
         )
     with c2:
-        st.caption("Tek AI isteği üç farklı profil hazırlar: temkinli, dengeli ve karma.")
+        st.caption(
+            "Varsayılan 2 maçtır. Her ek maç birleşik olasılığı düşürür. "
+            "Tek AI isteği temkinli, dengeli ve karma profiller üretir."
+        )
 
     eligible_matches: list[dict[str, Any]] = []
     for row in upcoming_records:
@@ -1824,7 +1827,7 @@ def render_auto_coupon(
                     row
                     for row in load_ai_coupon_learning_summary()
                     if int(row.get("settled_count") or 0)
-                    >= (10 if row.get("dimension_type") == "risk_profile" else 20)
+                    >= 10
                 ]
                 generated_request = st.session_state.get("ai_coupon_generated_request")
                 if (
@@ -1935,6 +1938,14 @@ def render_auto_coupon(
                     st.caption(
                         "Ortalama model olasılığı: "
                         f"%{sum(probabilities) / len(probabilities) * 100:.1f}"
+                    )
+                    st.metric(
+                        "Yaklaşık birleşik olasılık",
+                        f"%{math.prod(probabilities) * 100:.1f}",
+                        help=(
+                            "Seçimlerin bağımsız olduğu varsayımıyla model olasılıklarının "
+                            "çarpımıdır; kesin sonuç veya kazanç oranı değildir."
+                        ),
                     )
                 for item in selections:
                     match = matches_by_id.get(int(item["match_id"]), {})
