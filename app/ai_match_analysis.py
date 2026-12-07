@@ -1913,7 +1913,7 @@ def generate_ai_coupon_variants(
 
     request_context = {
         "coupon_date": str(context.get("coupon_date", "")),
-        "requested_legs": int(context.get("requested_legs", 5)),
+        "requested_legs": int(context.get("requested_legs", 2)),
         "matches": compact_matches,
         "historical_coupon_performance": context.get("historical_performance") or [],
     }
@@ -1928,8 +1928,11 @@ def generate_ai_coupon_variants(
         "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam iki farklı kupon "
         "üret: variant değerleri balanced ve mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
-        "kombinasyonları birbirinden farklı olsun. balanced seçimlerinde 0.30-0.72 olasılık "
-        "aralığındaki adayları; mixed seçiminde yorumla uyumlu farklı olasılık profillerini "
+        "kombinasyonları birbirinden farklı olsun. balanced seçimleri 0.55-0.72, mixed "
+        "seçimleri en az 0.50 model olasılıklı adaylardan oluşsun. Geçmiş performans özetinde "
+        "en az 10 sonucu bulunan market ailelerini karşılaştır; yakın model olasılıklarında "
+        "daha yüksek gözlenen tutma oranlı aileyi tercih et. "
+        "mixed seçiminde yorumla uyumlu farklı olasılık profillerini "
         "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
         "seçime mevcut yorum ve model olasılığına dayalı kısa reason ver; kesinlik veya kazanç "
         "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"balanced\","
@@ -1957,7 +1960,7 @@ def generate_ai_coupon_variants(
         raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini liste olarak döndürmedi.")
     expected_variants = {"balanced", "mixed"}
     variant_order = ("balanced", "mixed")
-    requested_legs = int(context.get("requested_legs", 5))
+    requested_legs = int(context.get("requested_legs", 2))
     variants_by_name: dict[str, dict[str, Any]] = {}
     for coupon in coupons:
         if isinstance(coupon, dict):
@@ -1969,8 +1972,8 @@ def generate_ai_coupon_variants(
         profiles = candidate.get("profiles", [])
         probability = float(candidate["probability"])
         if variant == "balanced":
-            return "medium" in profiles and 0.30 <= probability <= 0.72
-        return bool(profiles)
+            return "medium" in profiles and 0.55 <= probability <= 0.72
+        return bool(profiles) and probability >= 0.50
 
     fallback_pool: dict[str, list[dict[str, Any]]] = {}
     for variant in variant_order:
