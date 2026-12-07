@@ -51,7 +51,7 @@ def test_generate_ai_coupon_variants_uses_only_allowed_cached_candidates(monkeyp
             "commentary": "Mevcut yorum",
             "markets": [
                 candidate("low-1", 1, 0.71, "low"),
-                candidate("medium-1", 1, 0.51, "medium"),
+                candidate("medium-1", 1, 0.61, "medium"),
             ],
         },
         {
@@ -60,7 +60,7 @@ def test_generate_ai_coupon_variants_uses_only_allowed_cached_candidates(monkeyp
             "commentary": "Başka mevcut yorum",
             "markets": [
                 candidate("low-2", 2, 0.64, "low"),
-                candidate("medium-2", 2, 0.44, "medium"),
+                candidate("medium-2", 2, 0.58, "medium"),
             ],
         },
     ]
