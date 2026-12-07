@@ -2,11 +2,11 @@
 
 ## Otomatik işler
 
-- Windows Görev Zamanlayıcısı fikstür ve sonuçları her gün 00:05'te yeniler.
+- Windows Görev Zamanlayıcısı fikstür ve sonuçları her gün 04:07'de yeniler.
 - Windows IdDaa oran işi 00:17'den başlayarak iki saatte bir çalışır (son
   çalışma 22:17). Sunucu kapalı veya internetsizse bu işler çalışamaz.
-- GitHub Actions `Match statistics sync` iş akışı her gün 22:18 UTC'de
-  (Türkiye saatiyle 01:18) çalışır. Fikstür, IdDaa oranı ve sonuç verisini
+- GitHub Actions `Match statistics sync` iş akışı her gün 01:07 UTC'de
+  (Türkiye saatiyle 04:07) çalışır. Fikstür, IdDaa oranı ve sonuç verisini
   günceller; bu, Windows işlerine ek bir yedek çalışmadır. İş akışı ayrıca
   GitHub Actions içinden elle başlatılabilir.
 - `Günlük iş akışı sağlık kontrolü` 02:25, 03:25 ve 04:25 UTC'de (Türkiye
