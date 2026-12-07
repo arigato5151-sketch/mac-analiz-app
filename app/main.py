@@ -50,6 +50,8 @@ from app.coupon_results import (
     coupon_market_family,
     coupon_selection_odds,
     describe_coupon_market,
+    settle_coupon_selection,
+    settled_coupon_status,
 )
 from config.settings import get_optional_setting
 from app.components.data import (
@@ -1981,6 +1983,9 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
         "<h1>Kupon Sonuçları</h1><p>Maçlar tamamlandıkça kupon ve seçim sonuçları otomatik güncellenir.</p></section>",
         unsafe_allow_html=True,
     )
+    if st.button("Kupon sonuçlarını şimdi yenile", key="refresh_coupon_results"):
+        load_ai_coupon_history.clear()
+        st.rerun()
     today = datetime.now(ISTANBUL).date()
     default_start = date.fromordinal(max(date.min.toordinal(), today.toordinal() - 29))
     selected_range = st.date_input(
@@ -2002,6 +2007,20 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
     except Exception as exc:
         st.error(f"Kupon sonuçları yüklenemedi: {exc}")
         return
+
+    # Scores are authoritative. Recalculate visible statuses so a newly synced
+    # final score appears immediately, even before the settlement job updates
+    # the stored coupon status columns.
+    for coupon in coupons:
+        selection_statuses = []
+        for selection in coupon.get("selections", []):
+            calculated = settle_coupon_selection(
+                selection, selection.get("match") or {}
+            )
+            if calculated is not None:
+                selection["status"] = calculated
+            selection_statuses.append(str(selection.get("status") or "pending"))
+        coupon["status"] = settled_coupon_status(selection_statuses)
 
     labels = {
         "pending": "Bekliyor",

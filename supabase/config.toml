@@ -1,0 +1,5 @@
+project_id = "mac-analiz-app"
+
+[functions.mcp]
+# Public tools are strictly read-only and rely on Supabase anon grants + RLS.
+verify_jwt = false

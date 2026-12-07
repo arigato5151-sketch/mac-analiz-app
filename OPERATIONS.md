@@ -2,13 +2,17 @@
 
 ## Otomatik işler
 
-- Windows Görev Zamanlayıcısı fikstür ve sonuçları her gün 00:05'te yeniler.
+- Windows Görev Zamanlayıcısı fikstür ve sonuçları her gün 04:07'de yeniler.
 - Windows IdDaa oran işi 00:17'den başlayarak iki saatte bir çalışır (son
   çalışma 22:17). Sunucu kapalı veya internetsizse bu işler çalışamaz.
-- GitHub Actions `Match statistics sync` iş akışı her gün 22:18 UTC'de
-  (Türkiye saatiyle 01:18) çalışır. Fikstür, IdDaa oranı ve sonuç verisini
+- GitHub Actions `Match statistics sync` iş akışı her gün 01:07 UTC'de
+  (Türkiye saatiyle 04:07) çalışır. Fikstür, IdDaa oranı ve sonuç verisini
   günceller; bu, Windows işlerine ek bir yedek çalışmadır. İş akışı ayrıca
   GitHub Actions içinden elle başlatılabilir.
+- `Eksik IdDaa oranlarını yenile` iş akışı iki saatte bir çalışır ve yalnızca
+  henüz oran kaydı olmayan maçları kontrol eder. Böylece sonradan açılan
+  marketler alınır; mevcut oran geçmişine yinelenen kayıt eklenmez. İş akışı
+  Actions içinden elle de başlatılabilir.
 - Gece AI işi bütün yakın fikstürlerin Poisson tahminlerini önbelleğe yazar,
   ancak AI yorumlarını yalnızca Türkiye saatine göre o gün oynanacak maçlar
   için üretir. Groq, NVIDIA NIM ve Google Gemini sırasıyla yedeklenir. Kota veya
@@ -49,6 +53,11 @@ raporlanır ve sıfırdan farklı çıkış kodu döndürür. Eşleşen maçlar�
 kaydedilmiş olur; aynı çalışmada otomatik tekrar yapılmaz, çünkü bu oran
 geçmişine yinelenen anlık kayıtlar ekler. Sonraki zamanlanmış çekim yeniden
 eşleşme deneyebilir.
+
+İki saatlik eksik oran işi `--allow-partial-retry` seçeneğini kullanır. Daha
+önce oran kaydı olan maçları atlar; bültene yeni giren maçları, sonradan
+fiyatlanan marketleri ve önceki çalışmada eşleşemeyen maçları tekrar kontrol
+eder. İlk günlük eşitleme normal biçimde tam bülteni işler.
 
 Windows günlükleri `logs/local_scheduler` altındadır. `PIPELINE FAILED` veya
 eşleşmeyen maç uyarılarını inceleyin; lig, takım ve saat bilgileri eşleşme

@@ -60,7 +60,7 @@ try {
         }
         else {
             Write-Host "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')] START Import IdDaa markets"
-            & $Python -m data_pipeline.fetch_iddaa_odds --retries 3
+            & $Python -m data_pipeline.fetch_iddaa_odds --retries 3 --allow-partial-retry
             if ($LASTEXITCODE -ne 0) { throw "IdDaa odds import failed with exit code $LASTEXITCODE" }
             Write-Host "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')] DONE  Import IdDaa markets"
         }

@@ -136,3 +136,27 @@ Supabase Auth e-posta doğrulama bağlantısının uygulamanın doğru adresine
 dönmesi için Supabase Dashboard → Authentication → URL Configuration
 bölümünde Site URL ve Redirect URLs değerlerini yerel geliştirme adresine
 (`http://localhost:8501`) ve kullanılıyorsa dağıtım adresine göre ayarlayın.
+
+## ChatGPT MCP (başlangıç sürümü)
+
+Proje Streamlit olarak kalır. `supabase/functions/mcp/index.ts`, ChatGPT gibi MCP
+istemcilerine maç arama, önceden hazırlanmış maç analizi, herkese açık oran
+kayıtları ve tamamlanmış maçlardan hesaplanan takım formu araçlarını sunar.
+
+Bu ilk sürüm herkese açık, salt okunur veriler içindir. Edge Function yalnızca
+`SUPABASE_URL` ve `SUPABASE_ANON_KEY` kullanır; `service_role` anahtarı,
+özel `predictions` / `team_form` tabloları, yazma araçları ve kullanıcıya özel
+veri içermez. `verify_jwt = false` MCP istemcilerinin bağlantı kurabilmesi için
+gereklidir; erişimi veritabanı anon izinleri ve RLS politikaları sınırlar.
+
+Dağıtımdan önce Supabase CLI ile yerel fonksiyonu çalıştırıp dört aracın
+çıktısını gözden geçirin. Ardından Supabase projesine fonksiyonu yayımlayın.
+ChatGPT'de Ayarlar → Uygulamalar → Gelişmiş ayarlar → Geliştirici modu
+bölümünden yayımlanmış `https://pwctasxakqdxzlnqtaxf.supabase.co/functions/v1/mcp`
+adresini özel MCP uygulaması olarak bağlayın. Bu uç nokta herkese açık olduğundan
+yalnızca açıkça anon rolüne açılmış verileri döndürür.
+
+ChatGPT için kişisel kullanıcı verisi veya kullanıcı adına işlem gerektiğinde
+ayrı bir sonraki aşamada Supabase OAuth 2.1, onay ekranı ve kullanıcı kapsamlı
+RLS istemcisi eklenmelidir; uygulamanın mevcut giriş oturumu MCP OAuth onayı
+anlamına gelmez. İlk sürüm dağıtılmadı.

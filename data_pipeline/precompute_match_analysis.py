@@ -47,7 +47,7 @@ AI_SECONDS_BETWEEN_REQUESTS = 65
 AI_FALLBACK_DELAY_SECONDS = 5
 AI_REQUEST_TIMEOUT_SECONDS = 20
 ISTANBUL = ZoneInfo("Europe/Istanbul")
-COMMENTARY_PROMPT_REVISION = "structured_match_prompt_v3"
+COMMENTARY_PROMPT_REVISION = "structured_match_prompt_v6"
 NUMERIC_HISTORY_COLUMNS = (
     "id",
     "league_id",
@@ -674,12 +674,16 @@ def collect_match_analysis_cache(
                 if analysis is not None:
                     analysis["ai_analysis"] = package["analysis"]
                     analysis["ai_risk_selections"] = package["risk_selections"]
+                    analysis["ai_commentary_quality"] = package.get("quality", {})
                     cache_row = cache_row_by_match.get(match_id)
                     if cache_row is not None:
                         cache_row["analysis_json"]["ai_analysis"] = package["analysis"]
                         cache_row["analysis_json"]["ai_risk_selections"] = package[
                             "risk_selections"
                         ]
+                        cache_row["analysis_json"]["ai_commentary_quality"] = package.get(
+                            "quality", {}
+                        )
             updated_rows = [
                 cache_row_by_match[match_id]
                 for match_id in packages
@@ -702,6 +706,26 @@ def collect_match_analysis_cache(
                 f"({len(packages)}/{len(batch)} matches generated).",
                 flush=True,
             )
+            quality_rows = [
+                package.get("quality", {}) for package in packages.values()
+            ]
+            if quality_rows:
+                long_count = sum(
+                    not item.get("within_word_target", True) for item in quality_rows
+                )
+                missing_heading_count = sum(
+                    bool(item.get("missing_headings")) for item in quality_rows
+                )
+                repeated_sentence_count = sum(
+                    int(item.get("repeated_sentence_count", 0)) for item in quality_rows
+                )
+                print(
+                    "AI commentary presentation checks: "
+                    f"over 300 words={long_count}, "
+                    f"missing sections={missing_heading_count}, "
+                    f"repeated sentences={repeated_sentence_count}.",
+                    flush=True,
+                )
         except MatchAnalysisAIError as exc:
             error_text = str(exc)
             if "HTTP 429" in error_text or "HTTP 503" in error_text:

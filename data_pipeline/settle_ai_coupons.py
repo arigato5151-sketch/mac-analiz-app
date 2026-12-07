@@ -28,12 +28,18 @@ def settle_pending_ai_coupons(
         "ai_coupon_runs",
         columns="id,status",
         filters={
-            "status": "eq.pending",
+            # A lost accumulator is decided immediately, but its other legs
+            # still need individual results for the history screen. Revisit
+            # those runs until every selection has been settled.
+            "status": "in.(pending,lost)",
             "coupon_date": f"gte.{date.fromordinal(reference_day.toordinal() - lookback_days).isoformat()}",
         },
         order="id.asc",
     )
     run_ids = [int(run["id"]) for run in runs]
+    run_status_by_id = {
+        int(run["id"]): str(run.get("status") or "pending") for run in runs
+    }
     selections: list[dict[str, Any]] = []
     for offset in range(0, len(run_ids), 100):
         chunk = run_ids[offset : offset + 100]
@@ -136,7 +142,7 @@ def settle_pending_ai_coupons(
     coupon_updates = 0
     for coupon_id, statuses in grouped.items():
         status = settled_coupon_status(statuses)
-        if status == "pending":
+        if status == "pending" or run_status_by_id.get(coupon_id) != "pending":
             continue
         db.update(
             "ai_coupon_runs",
@@ -145,7 +151,9 @@ def settle_pending_ai_coupons(
         )
         coupon_updates += 1
     return {
-        "pending_coupons_checked": len(runs),
+        "pending_coupons_checked": sum(
+            status == "pending" for status in run_status_by_id.values()
+        ),
         "selections_settled": len(updates),
         "coupons_settled": coupon_updates,
     }

@@ -929,10 +929,14 @@ def generate_match_analysis(
         "boşsa oyuncu kadrosu hakkında çıkarım yapma. Önceki maç bilgisi bugünkü sakatlık "
         "ve cezaları göstermez. "
         "commentary_quality_feedback en az beş kullanıcının son 30 günlük toplu yorumudur. "
-        "Yalnızca issue_counts içindeki belirgin yazım/format eğilimlerini iyileştirmek için "
-        "kullan; bunu maç verisi, takım bilgisi veya tahmin sinyali gibi sunma. Örnek sayısını "
-        "göz önünde tut, tekil sorunları genelleme. Alan null ise geri bildirime göre uyarlama yapma. "
-        "açıkça söyle. İstatistiksel olasılıkları kesinlik gibi sunma; verilen "
+        "helpful_rate ve issue_counts değerlerini yalnızca anlatım kalitesini iyileştirmek için "
+        "kullan: generic tekrarı azaltıp maça özgü sinyalleri seçmeye, unclear_reasoning "
+        "veri ile çıkarım arasındaki bağı açık yazmaya, missing_data yalnızca önemli veri "
+        "sınırlarını belirtmeye, data_error ise verilen sayıları dikkatle korumaya yöneltsin. "
+        "Bir sorunu yaygın saymak için en az iki bildirim ve örneklemin en az yüzde 20'si "
+        "olmasını ara; tekil bildirimleri genelleme. Geri bildirim maç verisi veya tahmin "
+        "sinyali değildir ve olasılıkları değiştiremez. Alan null ise geri bildirimden "
+        "söz etme veya uyarlama yapma. İstatistiksel olasılıkları kesinlik gibi sunma; verilen "
         "olasılıkları değiştirme. Taktik fikirleri veriyle desteklenen çıkarım veya "
         "koşullu senaryo olarak belirt. Takımın son maçlarında score_for_against "
         "takımın attığı-yediği goldür; G/B/M galibiyet/beraberlik/mağlubiyet demektir. "
@@ -991,14 +995,19 @@ def generate_match_analysis(
         "Sade ve akıcı Türkçe kullan; aynı sayıyı farklı bölümlerde tekrarlama. "
         "Yalnızca şu dört Markdown başlığını, tam bu adlarla ve bu sırayla kullan: "
         "Özet; Form ve Oyun Profili; Öne Çıkan Senaryolar ve Pazarlar; "
-        "Varyans ve Risk Notu. Özet 1-2 cümlede ana senaryoyu ve model tablosunu "
-        "anlatsın. Form bölümünde son beş maçın G/B/M, puan ve gol verilerini; "
-        "xG/xA, şut, isabetli şut, korner, topa sahip olma, saha ayrımı ve devre "
-        "verilerinden yalnızca mevcut ve açıklayıcı olanları seç. Senaryolar bölümünde "
+        "Varyans ve Risk Notu. Yorum toplamda yaklaşık 300 kelimeyi geçmesin. Özet en "
+        "fazla 2 cümleyle ana senaryoyu ve "
+        "olasılıkların ne kadar dengeli olduğunu anlatsın. Form bölümünde son beş "
+        "maçın G/B/M, puan ve gol özetini ver; xG/xA, şut, isabetli şut, korner, "
+        "topa sahip olma, saha ayrımı ve devre verilerinin tümünü sıralama. Yalnızca "
+        "maçı diğerlerinden ayıran en fazla iki sayısal sinyali, takım adları ve ilgili "
+        "örnek sayılarıyla seç. Her sinyalin maça neden önemli olduğunu tek cümlede "
+        "açıkla; veri zayıfsa veya eskiyse bunun ağırlığını düşür. Senaryolar bölümünde "
         "verilen en olası skorları ve MS/gol/KG olasılıklarını koru; varsa devre ve "
         "korner tahminlerini bağlamıyla ilişkilendir. Oran kıyasını yalnızca aynı "
-        "market ve aynı çizgi için veri varsa yap. Risk bölümünde skor dağılımı, "
-        "örneklem ve doğrulama sınırlarını kısaca açıkla. Modelin skor ve olasılıklarını "
+        "market ve aynı çizgi için veri varsa yap. Risk bölümünde tek skor tahmininin "
+        "belirsizliğini ve bu yorum için önemliyse veri/örneklem sınırını kısaca açıkla. "
+        "Modelin skor ve olasılıklarını "
         "asla değiştirme. Önceki maç kadrosunu bugünün kesin ilk 11'i gibi sunma. "
         "Boş verilerden söz etme, veri uydurma, başlıklar arasında tekrar yapma. "
         "Kesinlik veya bahis garantisi verme; giriş ve kapanış cümlesi ekleme. "
@@ -1479,8 +1488,13 @@ def generate_match_ai_packages(
         "previous_match_lineup_reference ile confirmed_lineups birlikte varsa ilk 11 "
         "değişikliklerini kadro farkı olarak özetle; değişikliklerin sebebini uydurma. "
         "commentary_quality_feedback varsa bu en az beş kullanıcının son 30 günlük toplu "
-        "geri bildirimidir. Yalnızca anlatım biçimini iyileştir; maç verisini veya tahmini "
-        "değiştiren bir girdi değildir. Tekil etiketleri genelleme. "
+        "geri bildirimidir. helpful_rate ve issue_counts değerlerini yalnızca anlatım "
+        "kalitesini geliştirmek için kullan: generic tekrarları azaltıp maça özgü bulgulara, "
+        "unclear_reasoning veri ile çıkarım arasındaki bağı açıklamaya, missing_data önemli "
+        "sınırları belirtmeye, data_error verilen sayıları dikkatle korumaya yöneltsin. "
+        "Bir sorunu yaygın saymak için en az iki bildirim ve örneklemin en az yüzde 20'si "
+        "olmasını ara. Tekil etiketleri genelleme. Geri bildirim maç verisi veya tahmin "
+        "sinyali değildir; olasılıkları değiştiremez. "
         "Geçmiş xG/xA/korner/şut/isabetli şut/topa sahip olma ve devre skorları gözlemdir; null veriyi uydurma, ilgili "
         "sample_size alanlarını dikkate al ve geçmiş xG'yi model beklenen golünden ayır. "
         "Her takımın formunu mümkün olduğunda son maç G/B/M toplamı ve maç başı puanıyla; "
@@ -1509,13 +1523,15 @@ def generate_match_ai_packages(
         "örneklemidir. En az 30 maç yoksa model güvenilirliği hakkında hüküm verme. Yeterli "
         "örnek varsa sonucu ön değerlendirme olarak tanımla, sayıyı belirt ve kalite metriğini "
         "maç olasılığından ayrı tut. "
-        "analysis alanında Türkçe, sade, net ve tekrarsız Markdown yorum yaz; giriş veya "
-        "kapanış cümlesi ekleme. Tam olarak şu dört başlığı ve sırayı kullan: "
+        "analysis alanında Türkçe, sade, net ve tekrarsız Markdown yorum yaz; yaklaşık "
+        "300 kelimeyi geçme, giriş veya kapanış cümlesi ekleme. Tam olarak şu dört başlığı "
+        "ve sırayı kullan: "
         "**Özet:** (maçın ana senaryosu, en belirgin model olasılıkları ve yalnızca "
         "eşleşen pazar/çizgi varsa model-oran kıyası; 1-2 cümle); "
         "**Form ve Oyun Profili:** (iki takımın son 5 maç G/B/M toplamı, maç başı puanı, "
-        "attığı/yediği gol; mevcut ve anlamlıysa xG, xA, şut/isabetli şut, korner, "
-        "topa sahip olma, devre ve saha ayrımı verileri; örnek sayılarını gözet); "
+        "attığı/yediği golü kısa biçimde ver. xG, xA, şut/isabetli şut, korner, "
+        "topa sahip olma, devre ve saha ayrımı verilerinin hepsini sıralama; yalnızca "
+        "maçı ayıran en fazla iki ek sayısal sinyali örnek sayısıyla seç); "
         "**Öne Çıkan Senaryolar ve Pazarlar:** (model skor dağılımı, 1X2, gol ve KG "
         "olasılıkları; varsa devre/korner tahminleri ve aynı çizgi-yön için oran kıyası); "
         "**Varyans ve Risk Notu:** (tekil skor olasılıklarının belirsizliğini, yeterli "
@@ -1660,7 +1676,11 @@ def generate_match_ai_packages(
                 "istatistikleri kullan; oranı yalnızca aynı market ve aynı çizgiyle kıyasla. "
                 "Devre/korner tahminlerini varsa bağlamıyla açıkla; önceki maç kadrosunu "
                 "bugünün kesin ilk 11'i gibi sunma. Örneklem ve doğrulama sınırlarını risk "
-                "bölümünde belirt. Giriş/kapanış cümlesi ve tekrar ekleme. AI seçimlerini "
+                "bölümünde belirt. Giriş/kapanış cümlesi ve tekrar ekleme. Yaklaşık "
+                "300 kelimeyi geçme; form özetini kısa tut ve maçı ayıran en fazla iki "
+                "ek sayısal sinyali örnek sayısıyla açıkla. Toplu geri bildirim varsa "
+                "yalnızca anlatımı iyileştir, maç olgusu veya tahmin sinyali sayma. "
+                "AI seçimlerini "
                 "analiz metnine tekrar yazma; bunlar risk_selections alanında ayrı gösterilir. "
                 "Sadece candidate_markets içindeki tam adları seç; low ve medium gruplarına "
                 "farklı market türlerinden birer kısa gerekçeli seçim yaz. Kesinlik veya kazanç "
@@ -1746,10 +1766,48 @@ def generate_match_ai_packages(
         packages[match_id] = {
             "analysis": analysis[:12000],
             "risk_selections": selections,
+            "quality": _commentary_quality_metrics(analysis[:12000]),
         }
     if not packages:
         raise MatchAnalysisAIError("Yapay zekâ geçerli maç paketi döndürmedi.")
     return packages
+
+
+def _commentary_quality_metrics(analysis: str) -> dict[str, Any]:
+    """Measure objective presentation checks without judging match accuracy."""
+    required_headings = (
+        "Özet",
+        "Form ve Oyun Profili",
+        "Öne Çıkan Senaryolar ve Pazarlar",
+        "Varyans ve Risk Notu",
+    )
+    observed_headings = set()
+    for line in analysis.splitlines():
+        heading = re.sub(r"^#{1,6}\s*", "", line.strip())
+        bold_heading = re.match(r"^\*\*(.+?)\*\*", heading)
+        if bold_heading:
+            heading = bold_heading.group(1)
+        else:
+            heading = heading.split(":", 1)[0].strip().strip("*")
+        heading = heading.strip().rstrip(":").strip()
+        if heading:
+            observed_headings.add(heading.casefold())
+    word_count = len(analysis.split())
+    sentences = [
+        " ".join(sentence.split()).strip(" -*_\t\r\n").casefold()
+        for sentence in re.split(r"(?<=[.!?])\s+", analysis)
+    ]
+    sentences = [sentence for sentence in sentences if len(sentence) >= 30]
+    repeated_sentences = len(sentences) - len(set(sentences))
+    return {
+        "word_count": word_count,
+        "within_word_target": word_count <= 300,
+        "missing_headings": [
+            heading for heading in required_headings
+            if heading.casefold() not in observed_headings
+        ],
+        "repeated_sentence_count": repeated_sentences,
+    }
 
 
 def _compact_fallback_match_context(context: dict[str, Any]) -> dict[str, Any]:
@@ -1765,6 +1823,7 @@ def _compact_fallback_match_context(context: dict[str, Any]) -> dict[str, Any]:
             "likely_lineups_from_previous_match",
             "previous_match_lineup_reference",
             "available_lineup_or_injury_information",
+            "commentary_quality_feedback",
         )
         if key in context
     }
