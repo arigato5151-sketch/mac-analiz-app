@@ -2,7 +2,7 @@ name: Günlük maç verileri ve analiz eşitleme
 
 on:
   schedule:
-    - cron: "18 1 * * *"
+    - cron: "7 1 * * *"
   workflow_dispatch:
     inputs:
       ai_only:
