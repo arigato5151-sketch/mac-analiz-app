@@ -16,6 +16,7 @@ from data_pipeline.evaluate_predictions import evaluate_completed_predictions
 from data_pipeline.settle_ai_coupons import settle_pending_ai_coupons
 from data_pipeline.api_client import ApiFootballClient, ApiFootballError
 from data_pipeline.fetch_fixtures import SyncSummary, transform_fixtures
+from data_pipeline.fetch_iddaa_odds import normalize_team, team_names_match
 from db.db_client import DatabaseError, SupabaseRestClient
 
 EXPECTED_GOALS_STAT_TYPES = frozenset({"expected_goals", "xg"})
@@ -60,6 +61,11 @@ def sync_results(
         {"date": match_date.isoformat(), "timezone": "Europe/Istanbul"},
     )
     _, transformed = transform_fixtures(api_fixtures)
+    api_team_names = {
+        int(team["id"]): str(team["name"])
+        for item in api_fixtures
+        for team in (item["teams"]["home"], item["teams"]["away"])
+    }
     tracked = [
         row
         for row in transformed
@@ -67,29 +73,146 @@ def sync_results(
     ]
     finished = [row for row in tracked if row["status"] == "finished"]
     fixture_ids = sorted({int(row["id"]) for row in finished})
-    existing_ids: set[int] = set()
+    existing_by_id: dict[int, dict[str, Any]] = {}
     for offset in range(0, len(fixture_ids), 100):
         chunk = fixture_ids[offset : offset + 100]
-        existing_ids.update(
-            int(row["id"])
-            for row in db.select_all(
-                "matches",
-                columns="id",
-                filters={"id": f"in.({','.join(map(str, chunk))})"},
-            )
+        existing_rows = db.select_all(
+            "matches",
+            columns="id,league_id,home_team_id,away_team_id,match_date",
+            filters={"id": f"in.({','.join(map(str, chunk))})"},
         )
-    updates = [
-        {
-            "id": int(row["id"]),
-            "status": "finished",
-            "home_score": row["home_score"],
-            "away_score": row["away_score"],
-            "home_halftime_score": row["home_halftime_score"],
-            "away_halftime_score": row["away_halftime_score"],
-        }
-        for row in finished
-        if int(row["id"]) in existing_ids
-    ]
+        existing_by_id.update({int(row["id"]): row for row in existing_rows})
+    # IdDaa fixtures use bulletin IDs, while API-Football results use fixture
+    # IDs. Match the finished provider fixture back to its stored row using
+    # competition, home/away teams, and kickoff time so coupon selections get
+    # the final score even when those IDs differ.
+    unmatched = finished
+    mapped_ids: dict[int, int] = {}
+    assigned_ids: set[int] = set(existing_by_id)
+    update_by_id: dict[int, dict[str, Any]] = {}
+    if unmatched:
+        league_ids = sorted({int(row["league_id"]) for row in unmatched})
+        kickoff_times = [
+            datetime.fromisoformat(str(row["match_date"]).replace("Z", "+00:00"))
+            for row in unmatched
+        ]
+        margin = timedelta(hours=6)
+        candidates = db.select_all(
+            "matches",
+            columns="id,league_id,home_team_id,away_team_id,match_date",
+            filters={
+                "league_id": f"in.({','.join(map(str, league_ids))})",
+                "and": (
+                    f"(match_date.gte.{(min(kickoff_times) - margin).isoformat()},"
+                    f"match_date.lte.{(max(kickoff_times) + margin).isoformat()})"
+                ),
+            },
+            order="match_date.asc,id.asc",
+        )
+        candidate_team_ids = sorted(
+            {
+                int(candidate[key])
+                for candidate in candidates
+                for key in ("home_team_id", "away_team_id")
+            }
+            | {
+                int(existing[key])
+                for existing in existing_by_id.values()
+                for key in ("home_team_id", "away_team_id")
+            }
+        )
+        candidate_team_names = {
+            int(team["id"]): str(team["name"])
+            for team in db.select_all(
+                "teams",
+                columns="id,name",
+                filters={"id": f"in.({','.join(map(str, candidate_team_ids))})"},
+                order="id.asc",
+            )
+        } if candidate_team_ids else {}
+
+        def same_team(api_name: str, stored_name: str) -> bool:
+            api_normalized = normalize_team(api_name)
+            stored_normalized = normalize_team(stored_name)
+            return team_names_match(api_name, stored_name) or (
+                min(len(api_normalized), len(stored_normalized)) >= 5
+                and (
+                    f" {api_normalized} " in f" {stored_normalized} "
+                    or f" {stored_normalized} " in f" {api_normalized} "
+                )
+            )
+
+        def same_teams(
+            fixture: dict[str, Any], stored: dict[str, Any]
+        ) -> bool:
+            home_id = int(stored["home_team_id"])
+            away_id = int(stored["away_team_id"])
+            return (
+                home_id == int(fixture["home_team_id"])
+                and away_id == int(fixture["away_team_id"])
+            ) or (
+                bool(candidate_team_names.get(home_id))
+                and bool(candidate_team_names.get(away_id))
+                and same_team(
+                    api_team_names.get(int(fixture["home_team_id"]), ""),
+                    candidate_team_names[home_id],
+                )
+                and same_team(
+                    api_team_names.get(int(fixture["away_team_id"]), ""),
+                    candidate_team_names[away_id],
+                )
+            )
+
+        for fixture in finished:
+            api_fixture_id = int(fixture["id"])
+            target_ids: list[int] = []
+            existing = existing_by_id.get(api_fixture_id)
+            if (
+                existing is not None
+                and int(existing["league_id"]) == int(fixture["league_id"])
+                and same_teams(fixture, existing)
+            ):
+                target_ids.append(api_fixture_id)
+
+            fixture_time = datetime.fromisoformat(
+                str(fixture["match_date"]).replace("Z", "+00:00")
+            )
+            possible: list[tuple[float, int]] = []
+            for candidate in candidates:
+                candidate_id = int(candidate["id"])
+                if candidate_id == api_fixture_id or candidate_id in assigned_ids:
+                    continue
+                if int(candidate["league_id"]) != int(fixture["league_id"]):
+                    continue
+                if not same_teams(fixture, candidate):
+                    continue
+                candidate_time = datetime.fromisoformat(
+                    str(candidate["match_date"]).replace("Z", "+00:00")
+                )
+                difference = abs((candidate_time - fixture_time).total_seconds())
+                if difference <= margin.total_seconds():
+                    possible.append((difference, candidate_id))
+            possible.sort()
+            if possible and (
+                len(possible) == 1 or possible[0][0] < possible[1][0]
+            ):
+                mapped_id = possible[0][1]
+                target_ids.append(mapped_id)
+                assigned_ids.add(mapped_id)
+                mapped_ids[api_fixture_id] = mapped_id
+
+            values = {
+                "status": "finished",
+                "home_score": fixture["home_score"],
+                "away_score": fixture["away_score"],
+                "home_halftime_score": fixture["home_halftime_score"],
+                "away_halftime_score": fixture["away_halftime_score"],
+            }
+            for target_id in target_ids:
+                update_by_id[target_id] = {"id": target_id} | values
+    updates = list(update_by_id.values())
+    if mapped_ids:
+        print(f"Mapped finished API-Football fixtures to IdDaa rows: {len(mapped_ids)}")
     for row in updates:
         match_id = row.pop("id")
         db.update("matches", row, filters={"id": f"eq.{match_id}"})
