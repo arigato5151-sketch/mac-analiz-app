@@ -1928,7 +1928,8 @@ def generate_ai_coupon_variants(
         "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam iki farklı kupon "
         "üret: variant değerleri balanced ve mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
-        "kombinasyonları birbirinden farklı olsun. balanced seçimleri 0.55-0.72, mixed "
+        "kombinasyonları birbirinden farklı olsun ve iki kupon arasında aynı maçın aynı marketini "
+        "tekrarlama. balanced seçimleri 0.55-0.72, mixed "
         "seçimleri en az 0.50 model olasılıklı adaylardan oluşsun. Geçmiş performans özetinde "
         "en az 10 sonucu bulunan market ailelerini karşılaştır; yakın model olasılıklarında "
         "daha yüksek gözlenen tutma oranlı aileyi tercih et. "
@@ -1991,7 +1992,13 @@ def generate_ai_coupon_variants(
             )
 
     signatures: set[tuple[str, ...]] = set()
+    used_markets_across_coupons: set[tuple[int, str]] = set()
     validated: list[dict[str, Any]] = []
+
+    def market_key(candidate: dict[str, Any]) -> tuple[int, str]:
+        normalized_market = " ".join(str(candidate["market"]).casefold().split())
+        return int(candidate["match_id"]), normalized_market
+
     for variant in variant_order:
         ai_coupon = variants_by_name.get(variant, {})
         ai_picks = ai_coupon.get("picks", [])
@@ -2019,13 +2026,20 @@ def generate_ai_coupon_variants(
             selected: list[dict[str, Any]] = []
             selected_ids: set[str] = set()
             selected_matches: set[int] = set()
+            selected_markets: set[tuple[int, str]] = set()
             preferred_reasons = {
                 item["candidate_id"]: reason for item, reason in preferred
             }
             for candidate in ordered:
                 candidate_id = candidate["candidate_id"]
                 match_id = candidate["match_id"]
-                if candidate_id in selected_ids or match_id in selected_matches:
+                candidate_market = market_key(candidate)
+                if (
+                    candidate_id in selected_ids
+                    or match_id in selected_matches
+                    or candidate_market in selected_markets
+                    or candidate_market in used_markets_across_coupons
+                ):
                     continue
                 reason = preferred_reasons.get(candidate_id)
                 if not reason:
@@ -2038,21 +2052,31 @@ def generate_ai_coupon_variants(
                 )
                 selected_ids.add(candidate_id)
                 selected_matches.add(match_id)
+                selected_markets.add(candidate_market)
                 if len(selected) == requested_legs:
                     break
 
             if len(selected) != requested_legs:
                 continue
+            if variant == "balanced":
+                remaining_mixed_matches = {
+                    int(item["match_id"])
+                    for item in fallback_pool["mixed"]
+                    if market_key(item) not in selected_markets
+                }
+                if len(remaining_mixed_matches) < requested_legs:
+                    continue
             signature = tuple(sorted(selected_ids))
             if signature not in signatures:
                 coupon_picks = selected
                 signatures.add(signature)
+                used_markets_across_coupons.update(selected_markets)
                 break
 
         if coupon_picks is None:
             raise MatchAnalysisAIError(
                 "Yapay zekâ geçersiz veya birbirini tekrarlayan kuponlar döndürdü; "
-                "iki farklı kupon için yeterli, ayrışan model seçeneği bulunamadı."
+                "aynı maçın aynı marketini ayıracak yeterli farklı model seçeneği bulunamadı."
             )
         validated.append({"variant": variant, "picks": coupon_picks})
 

@@ -1669,11 +1669,12 @@ def render_auto_coupon(
     """Generate and render saved AI coupon variants from cached match analysis."""
     st.markdown(
         "<section class='hero'><div class='hero-kicker'>Kayıtlı maç yorumları ve model seçimleri</div>"
-        "<h1>Yapay Zekâ Kuponları</h1><p>Mevcut maç yorumlarını inceleyen yapay zekâ üç alternatif hazırlar; kuponlar kaydedilir ve maç sonuçlandıkça değerlendirilir.</p></section>",
+        "<h1>Yapay Zekâ Kuponları</h1><p>Mevcut maç yorumlarını inceleyen yapay zekâ iki alternatif hazırlar; kuponlar kaydedilir ve maç sonuçlandıkça değerlendirilir.</p></section>",
         unsafe_allow_html=True,
     )
     st.info(
         "Kupon oluşturma seçili günün mevcut AI maç yorumlarını kullanır; maç yorumlarını yeniden üretmez. "
+        "İki kuponda aynı maçın aynı pazarı tekrarlanmaz. "
         "Kupon kartları model olasılığına dayalı istatistiksel tahmindir, kazanç garantisi değildir."
     )
     matches = pd.DataFrame(matches_data)
@@ -1854,6 +1855,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
+                "market_diversity_version": 2,
                 "matches": [
                     {
                         "match_id": match["match_id"],
