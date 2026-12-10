@@ -102,7 +102,57 @@ def submit_ai_coupon_runs(
     coupons: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Persist two validated AI coupons through the bounded public RPC."""
-    rows = get_db().rpc(
+    db = get_db()
+    requested_markets: set[tuple[int, str]] = set()
+    for coupon in coupons:
+        for pick in coupon.get("picks", []):
+            market_key = (
+                int(pick["match_id"]),
+                " ".join(str(pick["market"]).casefold().split()),
+            )
+            if market_key in requested_markets:
+                load_ai_coupon_runs.clear()
+                load_ai_coupon_market_keys.clear()
+                raise DatabaseError(
+                    "Gönderilen kupon çiftinde aynı maç-pazar seçimi tekrarlanıyor. "
+                    "Tekrar etmeyen kuponları yeniden oluşturun."
+                )
+            requested_markets.add(market_key)
+
+    match_ids = sorted({match_id for match_id, _market in requested_markets})
+    own_runs = db.select_all(
+        "ai_coupon_runs",
+        columns="id",
+        filters={"request_id": f"eq.{request_id}"},
+        order="id.asc",
+    )
+    own_run_ids = {int(row["id"]) for row in own_runs}
+    existing_markets: set[tuple[int, str]] = set()
+    for offset in range(0, len(match_ids), 100):
+        chunk = match_ids[offset : offset + 100]
+        rows = db.select_all(
+            "ai_coupon_selections",
+            columns="coupon_id,match_id,market",
+            filters={"match_id": f"in.({','.join(map(str, chunk))})"},
+            order="coupon_id.asc,id.asc",
+        )
+        existing_markets.update(
+            (
+                int(row["match_id"]),
+                " ".join(str(row["market"]).casefold().split()),
+            )
+            for row in rows
+            if int(row["coupon_id"]) not in own_run_ids
+        )
+    if requested_markets & existing_markets:
+        load_ai_coupon_runs.clear()
+        load_ai_coupon_market_keys.clear()
+        raise DatabaseError(
+            "Kaydedilmiş başka bir kupon aynı maçın aynı pazarını kullanıyor. "
+            "Kuponlar güncellendi; tekrar etmeyen seçenekleri yeniden oluşturun."
+        )
+
+    rows = db.rpc(
         "create_ai_coupon_runs",
         {
             "p_request_id": request_id,
@@ -115,6 +165,31 @@ def submit_ai_coupon_runs(
     if len(rows) != 2:
         raise DatabaseError("AI kupon kayıtları eksik veya tutarsız döndü.")
     return rows
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def load_ai_coupon_market_keys(
+    match_ids: tuple[int, ...],
+) -> list[tuple[int, str]]:
+    """Load previously used match-market pairs for selected fixtures."""
+    normalized_ids = tuple(sorted({int(match_id) for match_id in match_ids}))
+    if not normalized_ids:
+        return []
+    rows = get_db().select_all(
+        "ai_coupon_selections",
+        columns="match_id,market",
+        filters={"match_id": f"in.({','.join(map(str, normalized_ids))})"},
+        order="coupon_id.asc,id.asc",
+    )
+    return sorted(
+        {
+            (
+                int(row["match_id"]),
+                " ".join(str(row["market"]).casefold().split()),
+            )
+            for row in rows
+        }
+    )
 
 
 @st.cache_data(ttl=30, show_spinner=False)

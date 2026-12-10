@@ -1845,6 +1845,11 @@ def _validate_risk_selections(
     return validated
 
 
+def coupon_market_key(match_id: int, market: str) -> tuple[int, str]:
+    """Return a stable key for a market on one fixture."""
+    return int(match_id), " ".join(str(market).casefold().split())
+
+
 def generate_ai_coupon_variants(
     context: dict[str, Any],
     *,
@@ -1856,6 +1861,10 @@ def generate_ai_coupon_variants(
     matches = context.get("matches")
     if not isinstance(matches, list) or not matches:
         raise MatchAnalysisAIError("Kupon için önceden hazırlanmış maç yorumları bulunamadı.")
+    excluded_markets = {
+        coupon_market_key(match_id, market)
+        for match_id, market in context.get("excluded_markets", [])
+    }
     allowed: dict[str, dict[str, Any]] = {}
     compact_matches: list[dict[str, Any]] = []
     for match in matches:
@@ -1895,6 +1904,8 @@ def generate_ai_coupon_variants(
                     if profile in {"low", "medium"}
                 ],
             }
+            if coupon_market_key(normalized["match_id"], normalized["market"]) in excluded_markets:
+                continue
             allowed[candidate_id] = normalized
             valid_markets.append({key: value for key, value in normalized.items() if key != "settlement"})
         if valid_markets:
@@ -1913,7 +1924,9 @@ def generate_ai_coupon_variants(
                 }
             )
     if len(allowed) < int(context.get("requested_legs", 2)):
-        raise MatchAnalysisAIError("İstenen kupon sayısına yetecek doğrulanmış seçim yok.")
+        raise MatchAnalysisAIError(
+            "Mevcut kuponlarla aynı maç-pazar çiftini tekrarlamadan yeterli seçim yok."
+        )
 
     request_context = {
         "coupon_date": str(context.get("coupon_date", "")),
@@ -2044,16 +2057,13 @@ def generate_ai_coupon_variants(
         )
         if len({item["match_id"] for item in fallback_pool[variant]}) < requested_legs:
             raise MatchAnalysisAIError(
+                f"Bugünkü kayıtlı kuponlardaki maç-pazar seçimlerini tekrarlamadan "
                 f"{variant} profili için {requested_legs} farklı maçta yeterli model tahmini yok."
             )
 
     signatures: set[tuple[str, ...]] = set()
     used_markets_across_coupons: set[tuple[int, str]] = set()
     validated: list[dict[str, Any]] = []
-
-    def market_key(candidate: dict[str, Any]) -> tuple[int, str]:
-        normalized_market = " ".join(str(candidate["market"]).casefold().split())
-        return int(candidate["match_id"]), normalized_market
 
     for variant in variant_order:
         ai_coupon = variants_by_name.get(variant, {})
@@ -2089,7 +2099,9 @@ def generate_ai_coupon_variants(
             for candidate in ordered:
                 candidate_id = candidate["candidate_id"]
                 match_id = candidate["match_id"]
-                candidate_market = market_key(candidate)
+                candidate_market = coupon_market_key(
+                    candidate["match_id"], candidate["market"]
+                )
                 if (
                     candidate_id in selected_ids
                     or match_id in selected_matches
@@ -2118,7 +2130,8 @@ def generate_ai_coupon_variants(
                 remaining_mixed_matches = {
                     int(item["match_id"])
                     for item in fallback_pool["mixed"]
-                    if market_key(item) not in selected_markets
+                    if coupon_market_key(item["match_id"], item["market"])
+                    not in selected_markets
                 }
                 if len(remaining_mixed_matches) < requested_legs:
                     continue
