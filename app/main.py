@@ -40,6 +40,7 @@ from app.performance import (
 from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
+    coupon_market_key,
     confirmed_lineup_context,
     generate_ai_coupon_variants,
     iddaa_odds_revision,
@@ -61,6 +62,7 @@ from app.components.data import (
     load_iddaa_market_labels,
     load_ai_coupon_learning_summary,
     load_ai_coupon_history,
+    load_ai_coupon_market_keys,
     load_ai_coupon_runs,
     load_recent_team_matches,
     load_fixture_lineups_for_matches,
@@ -1830,6 +1832,46 @@ def render_auto_coupon(
                 }
             )
 
+    try:
+        saved_coupons = load_ai_coupon_runs(selected_day)
+    except Exception as exc:
+        st.error(
+            "Kayıtlı kuponlar okunamadığı için tekrar kontrolü yapılamadı. "
+            f"Ayrıntı: {exc}"
+        )
+        return
+    candidate_match_ids = tuple(
+        sorted({int(match["match_id"]) for match in eligible_matches})
+    )
+    try:
+        excluded_markets = set(load_ai_coupon_market_keys(candidate_match_ids))
+    except Exception as exc:
+        st.error(
+            "Önceki kuponlardaki maç-pazar seçimleri doğrulanamadı; "
+            f"tekrarlı kuponu önlemek için üretim durduruldu. Ayrıntı: {exc}"
+        )
+        return
+    eligible_matches = [
+        match
+        | {
+            "markets": [
+                market
+                for market in match["markets"]
+                if coupon_market_key(
+                    int(match["match_id"]), str(market["market"])
+                )
+                not in excluded_markets
+            ]
+        }
+        for match in eligible_matches
+    ]
+    eligible_matches = [match for match in eligible_matches if match["markets"]]
+    if excluded_markets:
+        st.caption(
+            f"Önceki kuponlarda kullanılmış {len(excluded_markets)} maç-pazar seçimi "
+            "yeni kuponlardan çıkarıldı."
+        )
+
     medium_profile_matches = sum(
         any("medium" in market.get("profiles", []) for market in match["markets"])
         for match in eligible_matches
@@ -1837,7 +1879,8 @@ def render_auto_coupon(
     mixed_profile_matches = len(eligible_matches)
     if medium_profile_matches < legs or mixed_profile_matches < legs:
         st.warning(
-            f"İki kupon için dengeli profilde ve karma profilde en az {legs} farklı maç gerekir. "
+            f"Önceki kuponlarda kullanılan aynı maç-pazar seçimlerini tekrarlamadan "
+            f"dengeli ve karma profillerde en az {legs} farklı maç gerekir. "
             f"Şu anda dengeli: {medium_profile_matches}, karma: {mixed_profile_matches}."
         )
     def api_key_setting(name: str) -> str:
@@ -1887,7 +1930,8 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 2,
+                "market_diversity_version": 3,
+                "excluded_markets": sorted(excluded_markets),
                 "matches": [
                     {
                         "match_id": match["match_id"],
@@ -1936,6 +1980,7 @@ def render_auto_coupon(
                             "requested_legs": legs,
                             "matches": eligible_matches[:40],
                             "historical_performance": learning,
+                            "excluded_markets": sorted(excluded_markets),
                         },
                         api_key=google_api_key,
                         model=google_model,
@@ -1987,20 +2032,13 @@ def render_auto_coupon(
                 st.session_state.pop("ai_coupon_pending_request", None)
                 st.session_state.pop("ai_coupon_generated_request", None)
                 load_ai_coupon_runs.clear()
+                load_ai_coupon_market_keys.clear()
                 st.success("İki AI kuponu kaydedildi.")
                 st.rerun()
             except Exception as exc:
                 st.error(f"AI kuponu oluşturulamadı veya kaydedilemedi: {exc}")
 
     st.markdown("### Kaydedilen kuponlar")
-    try:
-        saved_coupons = load_ai_coupon_runs(selected_day)
-    except Exception as exc:
-        st.error(
-            "Kupon kaydı veritabanında henüz hazır değil. 052_ai_coupon_tracking "
-            f"migration'ı uygulanmalı. Ayrıntı: {exc}"
-        )
-        return
     if not saved_coupons:
         st.info(f"{selected_day:%d.%m.%Y} için kaydedilmiş kupon yok.")
         return
