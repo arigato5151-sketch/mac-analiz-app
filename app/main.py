@@ -1840,14 +1840,46 @@ def render_auto_coupon(
             f"İki kupon için dengeli profilde ve karma profilde en az {legs} farklı maç gerekir. "
             f"Şu anda dengeli: {medium_profile_matches}, karma: {mixed_profile_matches}."
         )
-    google_api_key = get_optional_setting("GOOGLE_API_KEY")
+    def api_key_setting(name: str) -> str:
+        return "".join(get_optional_setting(name).replace("\ufeff", "").split())
+
+    google_api_key = api_key_setting("GOOGLE_API_KEY")
     google_model = get_optional_setting("GOOGLE_MODEL", "gemini-3.8-flash")
-    if not google_api_key:
-        st.info("AI kupon üretimi için uygulama sunucusunda GOOGLE_API_KEY ayarlanmalı.")
+    fallback_providers = [
+        {
+            "provider": "openai_compatible",
+            "name": "Groq",
+            "api_key": api_key_setting("GROQ_API_KEY"),
+            "base_url": "https://api.groq.com/openai/v1",
+            "model": get_optional_setting("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "reasoning_effort": "low",
+            "max_output_tokens": 4096,
+            "request_timeout_seconds": 45,
+        },
+        {
+            "provider": "openai_compatible",
+            "name": "NVIDIA NIM",
+            "api_key": api_key_setting("NVIDIA_API_KEY"),
+            "base_url": "https://integrate.api.nvidia.com/v1",
+            "model": get_optional_setting(
+                "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"
+            ),
+            "extra_body": {
+                "chat_template_kwargs": {"enable_thinking": False}
+            },
+            "max_output_tokens": 4096,
+            "request_timeout_seconds": 90,
+        },
+    ]
+    has_ai_provider = bool(google_api_key) or any(
+        provider["api_key"] for provider in fallback_providers
+    )
+    if not has_ai_provider:
+        st.info("AI kupon üretimi için Google, Groq veya NVIDIA API anahtarı ayarlanmalı.")
     can_generate = (
         medium_profile_matches >= legs
         and mixed_profile_matches >= legs
-        and bool(google_api_key)
+        and has_ai_provider
     )
     generation_signature = hashlib.sha256(
         json.dumps(
@@ -1907,6 +1939,7 @@ def render_auto_coupon(
                         },
                         api_key=google_api_key,
                         model=google_model,
+                        fallback_providers=fallback_providers,
                     )
                     st.session_state["ai_coupon_generated_request"] = {
                         "signature": generation_signature,
@@ -1948,13 +1981,13 @@ def render_auto_coupon(
                     request_id=pending_request["request_id"],
                     session_id=session_id,
                     coupon_date=selected_day,
-                    ai_model=google_model,
+                    ai_model=str(variants[0].get("ai_model", google_model)),
                     coupons=coupons_to_save,
                 )
                 st.session_state.pop("ai_coupon_pending_request", None)
                 st.session_state.pop("ai_coupon_generated_request", None)
                 load_ai_coupon_runs.clear()
-                st.success("Üç AI kuponu kaydedildi.")
+                st.success("İki AI kuponu kaydedildi.")
                 st.rerun()
             except Exception as exc:
                 st.error(f"AI kuponu oluşturulamadı veya kaydedilemedi: {exc}")

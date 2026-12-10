@@ -1846,7 +1846,11 @@ def _validate_risk_selections(
 
 
 def generate_ai_coupon_variants(
-    context: dict[str, Any], *, api_key: str, model: str = "gemini-3.8-flash"
+    context: dict[str, Any],
+    *,
+    api_key: str,
+    model: str = "gemini-3.8-flash",
+    fallback_providers: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Compose balanced and mixed coupons by interpreting cached commentary."""
     matches = context.get("matches")
@@ -1939,24 +1943,76 @@ def generate_ai_coupon_variants(
         "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"balanced\","
         "\"picks\":[{\"candidate_id\":\"...\",\"reason\":\"...\"}]}, ...]}"
     )
-    raw = generate_match_analysis(
-        request_context,
-        api_key=api_key,
-        model=model,
-        instructions_override=instructions,
-        json_mode=True,
-        max_output_tokens=4096,
-        request_timeout_seconds=30,
-    )
-    try:
-        payload_text = raw.strip()
-        if payload_text.startswith("```"):
-            payload_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", payload_text, flags=re.IGNORECASE)
-        payload = json.loads(payload_text)
-    except ValueError as exc:
-        raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini JSON olarak döndürmedi.") from exc
+    provider_configs = [
+        {
+            "provider": "google",
+            "name": "Google Gemini",
+            "api_key": api_key,
+            "model": model,
+        },
+        *(fallback_providers or []),
+    ]
+    provider_errors: list[str] = []
+    payload: Any = None
+    selected_model = model
+    for provider_config in provider_configs:
+        provider_key = str(provider_config.get("api_key", ""))
+        if not provider_key:
+            continue
+        provider_name = str(
+            provider_config.get("name", provider_config.get("provider", "AI"))
+        )
+        provider_model = str(provider_config.get("model", model))
+        try:
+            raw = generate_match_analysis(
+                request_context,
+                api_key=provider_key,
+                model=provider_model,
+                instructions_override=instructions,
+                json_mode=True,
+                max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
+                provider=str(provider_config.get("provider", "google")),
+                base_url=provider_config.get("base_url"),
+                strict_json_schema=bool(provider_config.get("strict_json_schema")),
+                reasoning_effort=provider_config.get("reasoning_effort"),
+                extra_body=provider_config.get("extra_body"),
+                request_timeout_seconds=int(
+                    provider_config.get("request_timeout_seconds", 30)
+                ),
+            )
+            payload_text = raw.strip()
+            if payload_text.startswith("```"):
+                payload_text = re.sub(
+                    r"^```(?:json)?\s*|\s*```$",
+                    "",
+                    payload_text,
+                    flags=re.IGNORECASE,
+                )
+            payload = json.loads(payload_text)
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("coupons"), list
+            ):
+                raise MatchAnalysisAIError(
+                    f"{provider_name} kupon alternatiflerini geçerli JSON listesi olarak döndürmedi."
+                )
+            selected_model = f"{provider_name}: {provider_model}"[:100]
+            if provider_name != "Google Gemini":
+                print(f"AI coupons generated using fallback provider: {provider_name}")
+            break
+        except (MatchAnalysisAIError, ValueError) as exc:
+            provider_errors.append(f"{provider_name}: {exc}")
+            payload = None
+    if payload is None:
+        if not provider_errors:
+            raise MatchAnalysisAIError(
+                "AI kuponu için Google, Groq veya NVIDIA API anahtarı yapılandırılmamış."
+            )
+        raise MatchAnalysisAIError(
+            "Yapılandırılmış yapay zekâ sağlayıcılarının hiçbiri kupon üretemedi. "
+            + " | ".join(provider_errors)
+        )
 
-    coupons = payload.get("coupons") if isinstance(payload, dict) else None
+    coupons = payload.get("coupons")
     if not isinstance(coupons, list):
         raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini liste olarak döndürmedi.")
     expected_variants = {"balanced", "mixed"}
@@ -2078,7 +2134,9 @@ def generate_ai_coupon_variants(
                 "Yapay zekâ geçersiz veya birbirini tekrarlayan kuponlar döndürdü; "
                 "aynı maçın aynı marketini ayıracak yeterli farklı model seçeneği bulunamadı."
             )
-        validated.append({"variant": variant, "picks": coupon_picks})
+        validated.append(
+            {"variant": variant, "picks": coupon_picks, "ai_model": selected_model}
+        )
 
     return validated
 
