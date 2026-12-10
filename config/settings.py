@@ -44,6 +44,10 @@ def _load_streamlit_secrets() -> None:
             "GOOGLE_MODEL",
             "GEMINI_API_KEY",
             "GEMINI_MODEL",
+            "GROQ_API_KEY",
+            "GROQ_MODEL",
+            "NVIDIA_API_KEY",
+            "NVIDIA_MODEL",
         ):
             if not os.getenv(key):
                 value = st.secrets.get(key)
