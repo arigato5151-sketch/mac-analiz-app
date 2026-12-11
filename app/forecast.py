@@ -12,6 +12,7 @@ from typing import Any, Callable, ParamSpec, TypeVar
 import pandas as pd
 import streamlit as st
 
+from config.leagues import DOMESTIC_CUP_LEAGUE_IDS
 from app.metrics import _expected_calibration_error
 
 LOG = logging.getLogger(__name__)
@@ -22,7 +23,33 @@ DEFAULT_RECENT_FORM_PRIOR = 5.0
 MIN_LOG_LOSS_IMPROVEMENT = 0.005
 MIN_TUNING_HISTORY = 160
 RECENT_FORM_PRIORS = (2.5, 5.0, 8.0, 12.0, 20.0)
-TUNING_VALIDATION_MATCHES = 100
+TUNING_VALIDATION_MATCHES = 120
+MIN_WALK_FORWARD_TRAIN_MATCHES = 30
+WALK_FORWARD_WINDOW_MATCHES = 20
+MIN_FINAL_EVALUATION_MATCHES = 30
+
+
+def is_cup_strength_sample_insufficient(
+    league_id: Any, home_sample: Any, away_sample: Any
+) -> bool:
+    """Flag cup fixtures when either team has fewer than three same-cup matches."""
+    try:
+        is_cup = int(league_id) in DOMESTIC_CUP_LEAGUE_IDS
+        samples = (int(home_sample), int(away_sample))
+    except (TypeError, ValueError):
+        return False
+    return is_cup and min(samples) < 3
+
+
+def cup_strength_warning(league_id: Any, home_sample: Any, away_sample: Any) -> str | None:
+    """Return the UI warning for under-sampled domestic cup fixtures."""
+    if not is_cup_strength_sample_insufficient(league_id, home_sample, away_sample):
+        return None
+    return (
+        "Kupa tahmini aynı turnuvadaki geçmişe dayanıyor. En az bir takımın bu kupada "
+        "3 maçtan az geçmişi var; hiç geçmişi olmayan takım lig ortalamasında kabul edilir. "
+        "Farklı lig seviyeleri henüz tahmine yansıtılmıyor."
+    )
 
 
 def _log_calculation_duration(function: Callable[P, R]) -> Callable[P, R]:
@@ -237,7 +264,9 @@ def tune_recent_form_prior(league_history: pd.DataFrame) -> dict[str, Any]:
     ordered = league_history.sort_values(["match_date", "id"], ascending=True).reset_index(drop=True)
     empty_result = {
         "prior": DEFAULT_RECENT_FORM_PRIOR,
+        "status": "insufficient_data",
         "validation_matches": 0,
+        "selection_folds": 0,
         "log_loss": None,
         "baseline_log_loss": None,
         "selection_matches": 0,
@@ -457,28 +486,43 @@ def tune_recent_form_prior(league_history: pd.DataFrame) -> dict[str, Any]:
         for index, value in enumerate(baseline)
         if not math.isnan(value["result"])
     ]
-    if len(valid) < 60:
-        empty_result["validation_matches"] = len(valid)
+    selection_end = int(len(valid) * 0.75)
+    evaluation_indices = valid[selection_end:]
+    fold_losses: dict[float, list[float]] = {prior: [] for prior in RECENT_FORM_PRIORS}
+    selection_matches = 0
+    for train_end in range(
+        MIN_WALK_FORWARD_TRAIN_MATCHES,
+        selection_end - WALK_FORWARD_WINDOW_MATCHES + 1,
+        WALK_FORWARD_WINDOW_MATCHES,
+    ):
+        fold = valid[train_end : train_end + WALK_FORWARD_WINDOW_MATCHES]
+        if len(fold) != WALK_FORWARD_WINDOW_MATCHES:
+            continue
+        selection_matches += len(fold)
+        for prior in RECENT_FORM_PRIORS:
+            values = [predictions[prior][index]["result"] for index in fold]
+            if all(not math.isnan(value) for value in values):
+                fold_losses[prior].append(
+                    sum(-math.log(max(1e-12, value)) for value in values) / len(values)
+                )
+    selection_folds = max((len(losses) for losses in fold_losses.values()), default=0)
+    empty_result["validation_matches"] = len(evaluation_indices)
+    empty_result["selection_matches"] = selection_matches
+    empty_result["selection_folds"] = selection_folds
+    if (
+        selection_folds < 2
+        or selection_matches < 2 * WALK_FORWARD_WINDOW_MATCHES
+        or len(evaluation_indices) < MIN_FINAL_EVALUATION_MATCHES
+    ):
         return empty_result
 
-    selection_end = max(40, int(len(valid) * 0.8))
-    selection_indices = valid[:selection_end]
-    evaluation_indices = valid[selection_end:]
     scores = {
-        prior: sum(
-            -math.log(max(1e-12, predictions[prior][index]["result"]))
-            for index in selection_indices
-        ) / len(selection_indices)
-        for prior in RECENT_FORM_PRIORS
-        if all(
-            not math.isnan(predictions[prior][index]["result"])
-            for index in selection_indices
-        )
+        prior: sum(losses) / len(losses)
+        for prior, losses in fold_losses.items()
+        if len(losses) == selection_folds
     }
     baseline_loss = scores.get(DEFAULT_RECENT_FORM_PRIOR)
     if baseline_loss is None:
-        empty_result["validation_matches"] = len(evaluation_indices)
-        empty_result["selection_matches"] = len(selection_indices)
         return empty_result
     best_prior = min(scores, key=scores.get)
     best_loss = scores[best_prior]
@@ -486,7 +530,6 @@ def tune_recent_form_prior(league_history: pd.DataFrame) -> dict[str, Any]:
         best_prior, best_loss = DEFAULT_RECENT_FORM_PRIOR, baseline_loss
 
     if not evaluation_indices:
-        empty_result["selection_matches"] = len(selection_indices)
         empty_result["selection_log_loss"] = best_loss
         return empty_result
     evaluation = {
@@ -574,25 +617,48 @@ def tune_recent_form_prior(league_history: pd.DataFrame) -> dict[str, Any]:
             )
         market_metrics[market] = {
             "sample_size": len(valid_market),
+            "status": (
+                "evaluated"
+                if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES
+                else "insufficient_data"
+            ),
             "model_log_loss": (
                 sum(-math.log(max(1e-12, model_values[offset])) for offset in valid_market)
-                / len(valid_market) if valid_market else None
+                / len(valid_market)
+                if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES
+                else None
             ),
             "baseline_log_loss": (
                 sum(-math.log(max(1e-12, baseline_values[offset])) for offset in valid_market)
-                / len(valid_market) if valid_market else None
+                / len(valid_market)
+                if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES
+                else None
             ),
-            "model_brier_score": model_brier,
-            "baseline_brier_score": baseline_brier,
-            "model_calibration_error": _expected_calibration_error(model_pairs),
-            "baseline_calibration_error": _expected_calibration_error(baseline_pairs),
+            "model_brier_score": (
+                model_brier if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES else None
+            ),
+            "baseline_brier_score": (
+                baseline_brier if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES else None
+            ),
+            "model_calibration_error": (
+                _expected_calibration_error(model_pairs)
+                if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES
+                else None
+            ),
+            "baseline_calibration_error": (
+                _expected_calibration_error(baseline_pairs)
+                if len(valid_market) >= MIN_FINAL_EVALUATION_MATCHES
+                else None
+            ),
         }
     return {
         "prior": best_prior,
+        "status": "evaluated",
         "validation_matches": len(evaluation_indices),
         "log_loss": evaluation.get(best_prior),
         "baseline_log_loss": evaluation.get(DEFAULT_RECENT_FORM_PRIOR),
-        "selection_matches": len(selection_indices),
+        "selection_matches": selection_matches,
+        "selection_folds": selection_folds,
         "selection_log_loss": best_loss,
         "market_metrics": market_metrics,
     }
@@ -660,10 +726,12 @@ def model_match_forecast(
         "home_sample": len(home_recent),
         "away_sample": len(away_recent),
         "recent_form_prior": recent_form_prior,
+        "tuning_status": tuning["status"],
         "tuning_matches": tuning["validation_matches"],
         "tuning_log_loss": tuning["log_loss"],
         "tuning_baseline_log_loss": tuning["baseline_log_loss"],
         "tuning_selection_matches": tuning["selection_matches"],
+        "tuning_selection_folds": tuning["selection_folds"],
         "tuning_market_metrics": tuning["market_metrics"],
     }
 
@@ -698,7 +766,7 @@ def model_half_forecast(
     if league_home + league_away <= 0:
         return None
 
-    def recent_strength(team_id: Any, is_home: bool) -> tuple[float, float, int]:
+    def recent_strength(team_id: Any) -> tuple[float, float, int]:
         team = int(team_id)
         recent = sample[
             (sample["home_team_id"] == team) | (sample["away_team_id"] == team)
@@ -722,8 +790,8 @@ def model_half_forecast(
         )
         return max(0.25, attack), max(0.25, weakness), len(recent)
 
-    home_attack, away_defense, home_n = recent_strength(row["home_team_id"], True)
-    away_attack, home_defense, away_n = recent_strength(row["away_team_id"], False)
+    home_attack, away_defense, home_n = recent_strength(row["home_team_id"])
+    away_attack, home_defense, away_n = recent_strength(row["away_team_id"])
     expected_home = league_home * math.sqrt(home_attack * home_defense)
     expected_away = league_away * math.sqrt(away_attack * away_defense)
     home_goals = poisson_probabilities(expected_home)

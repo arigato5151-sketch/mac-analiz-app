@@ -25,6 +25,7 @@ from app.auth import render_auth_sidebar
 from app.archive_data import count_completed_match_history, load_completed_match_history
 from app.archive import render_archive
 from app.forecast import (
+    cup_strength_warning,
     market_probability_tables,
     model_corner_forecast,
     model_half_forecast,
@@ -337,6 +338,11 @@ def render_model_forecast(
     if forecast is None:
         st.info("Bu ligde model tahmini üretmek için yeterli maç geçmişi yok.")
         return None, None
+    warning = cup_strength_warning(
+        row.get("league_id"), forecast.get("home_sample"), forecast.get("away_sample")
+    )
+    if warning:
+        st.warning(warning)
     corners = (
         precomputed.get("corners")
         if precomputed is not None
@@ -472,6 +478,10 @@ def render_model_forecast(
             )
         else:
             tuning_note = "Ayrı değerlendirme için yeterli geçmiş maç bulunmadığından varsayılan form ağırlığı kullanılıyor. "
+            st.info(
+                "Form ağırlığı doğrulaması ve geçmiş performans metrikleri için yetersiz veri var. "
+                "En az 30 maçlık bağımsız değerlendirme örneği gerektiğinden metrikler gösterilmiyor."
+            )
         st.caption(
             f"Bağımsız Poisson modeli · lig ortalaması ve takımların aynı ligdeki son maçları. "
             f"Lig örneklemi: {forecast['history_count']} maç; takım örneklemi: "
@@ -492,6 +502,11 @@ def render_model_forecast(
                 evaluation_rows.append({
                     "Market": market_labels[market],
                     "Örnek": metrics["sample_size"],
+                    "Durum": (
+                        "Yetersiz veri"
+                        if metrics["status"] == "insufficient_data"
+                        else "Değerlendirildi"
+                    ),
                     "Model log-loss": metrics["model_log_loss"],
                     "Sabit log-loss": metrics["baseline_log_loss"],
                     "Model Brier": metrics["model_brier_score"],
