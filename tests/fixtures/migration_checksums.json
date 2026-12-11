@@ -53,5 +53,6 @@
   "052_ai_coupon_tracking": "7e1eb71e785783cf65d9183c6aa5f01c3f16b6b11e092d0f3472997b8db23420",
   "053_match_odds_diagnostics": "85b231b06c4be392a6b6d940448bc9a60f236bd82e4cc5296a9197ad85ad3299",
   "054_ai_coupon_model_selection_rpc": "0b6e11b247538368574bf282ccca33cde495e52e101f7f5df4a3fe5c7fc9191d",
-  "055_ai_coupon_two_variants": "6416f82b75dd44e1643aebc0c3b60dd8e73ed404658613b517e8e67a74d976fa"
+  "055_ai_coupon_two_variants": "6416f82b75dd44e1643aebc0c3b60dd8e73ed404658613b517e8e67a74d976fa",
+  "056_ai_coupon_authorization_security": "9aed7f806c681cfa88ccfc0b62207f7ebda4963c1aea4285a24a88549f11e087"
 }

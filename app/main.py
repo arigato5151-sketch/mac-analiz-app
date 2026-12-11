@@ -56,6 +56,7 @@ from app.coupon_results import (
 from config.settings import get_optional_setting
 from app.components.data import (
     get_db,
+    is_coupon_generator_authorized,
     load_league_match_history,
     load_match_statistics_check_times,
     load_match_day,
@@ -1688,6 +1689,9 @@ def render_auto_coupon(
         "İki kuponda aynı maçın aynı pazarı tekrarlanmaz. "
         "Kupon kartları model olasılığına dayalı istatistiksel tahmindir, kazanç garantisi değildir."
     )
+    can_generate_as_user = is_coupon_generator_authorized()
+    if not can_generate_as_user:
+        st.info("Kupon üretimi yalnızca yetkili hesaplara açıktır. Kayıtlı kuponları görüntüleyebilirsiniz.")
     matches = pd.DataFrame(matches_data)
     team_names = dict(zip(teams.get("id", []), teams.get("name", []))) if not teams.empty else {}
     analyses_by_id = {
@@ -1921,7 +1925,8 @@ def render_auto_coupon(
     if not has_ai_provider:
         st.info("AI kupon üretimi için Google, Groq veya NVIDIA API anahtarı ayarlanmalı.")
     can_generate = (
-        medium_profile_matches >= legs
+        can_generate_as_user
+        and medium_profile_matches >= legs
         and mixed_profile_matches >= legs
         and has_ai_provider
     )
@@ -2108,7 +2113,7 @@ def render_auto_coupon(
                         f"{selection_label}"
                     )
                     if item.get("ai_reason"):
-                        st.caption(str(item["ai_reason"]))
+                        _render_coupon_reason(str(item["ai_reason"]))
                     kickoff = pd.to_datetime(
                         match.get("match_date"), utc=True, errors="coerce"
                     )
@@ -2119,6 +2124,11 @@ def render_auto_coupon(
         "Birleşik kupon olasılığı maçların bağımsız olduğunu varsayarak yaklaşık hesaplanır; "
         "kupon tutma veya bahis kazancı garantisi değildir. Sonuçlar maç skorları kesinleşince otomatik güncellenir."
     )
+
+
+def _render_coupon_reason(reason: str) -> None:
+    """Display AI generated reason text without parsing Markdown or links."""
+    st.text(reason)
 
 
 def render_coupon_results(teams: pd.DataFrame) -> None:
