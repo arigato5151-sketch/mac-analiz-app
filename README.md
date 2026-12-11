@@ -56,11 +56,17 @@ kaydedilir. Servis rolü ve AI API anahtarlarını herkese açık depoya koymay�
 
 ## Otomatik AI ve veri güncellemesi
 
-GitHub Actions `Match statistics sync` iş akışı her gün Türkiye saatiyle
-**01.18'de** çalışır (GitHub cron: `18 22 * * *`, UTC). İş akışı fikstürleri,
-oranları ve sonuçları günceller; bugünün tahminlerini ve AI yorumlarını
+GitHub Actions `Günlük maç verileri ve analiz eşitleme` (`daily_update.yml`)
+her gün Türkiye saatiyle **04.07'de** çalışır (`7 1 * * *`, UTC). İş akışı fikstürleri,
+oranları, sonuçları, tahminleri ve bugünün AI yorumlarını
 Supabase'e yazar. GitHub Actions'ta ayrıca `workflow_dispatch` ile elle
 çalıştırma seçeneği vardır.
+
+Sonuçlar dört saatte bir yenilenir (`17 */4 * * *` UTC; Türkiye saatiyle
+03.17, 07.17, 11.17, 15.17, 19.17 ve 23.17). Kadro yenileme her gün
+06.17'de ve 14.00'ten ertesi gün 01.30'a kadar yarım saatte bir çalışır.
+Günlük iş akışı sağlık kontrolü 05.25, 06.25 ve 07.25'te eksik bir günlük
+çalışmayı başlatmayı dener.
 
 İş akışının çalışması için repository secrets altında şu değerleri tanımlayın:
 
@@ -85,10 +91,12 @@ korunur, eksik AI yorumları Actions çalışma günlüğünde raporlanır.
   bulunur. Kaynağın kapsamadığı kupalara oran eklenmez.
 - IdDaa günlük bültenindeki maçlar lig, takım adları ve başlama saatiyle
   uygulama fikstürlerine eşleştirilir; bulunan oranlar geçmişe eklenir.
-- Gece iş akışı yaklaşan maçların Poisson tahminlerini önbelleğe yazar; AI
+- Günlük iş akışı yaklaşan maçların Poisson tahminlerini önbelleğe yazar; AI
   yorumlarını yalnızca İstanbul takvim günündeki maçlar için üretir.
 - Kupon ekranı, seçilen gündeki önceden kaydedilmiş AI maç yorumlarından tek
-  istekle temkinli, dengeli ve karma üç kupon üretir. Kuponlar kaydedilir;
+  istekle dengeli ve karma iki kupon üretir. Yeni kupon üretmek için yetkili
+  hesaba giriş gerekir; mevcut ve eski temkinli kuponlar herkese görünür.
+  Kuponlar kaydedilir;
   tamamlanan maçların sonuçları günlük sonuç eşitlemesinde otomatik hesaplanır.
 - Yeterli kupon/market örneği biriktiğinde toplu tutma oranı sonraki AI kupon
   isteğine değerlendirme bağlamı olarak verilir; model ağırlıkları otomatik eğitilmez.

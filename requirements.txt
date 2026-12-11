@@ -1,3 +1,4 @@
 requests>=2.32,<3
 pandas==3.0.5
-streamlit==1.64.0
+streamlit==1.68.0
+pillow>=13,<14

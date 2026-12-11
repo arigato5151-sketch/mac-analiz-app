@@ -2,25 +2,43 @@
 
 ## Otomatik işler
 
-- Windows Görev Zamanlayıcısı fikstür ve sonuçları her gün 04:07'de yeniler.
+- Windows Görev Zamanlayıcısı fikstürleri, IdDaa oranlarını, sonuçları ve maç
+  tahminleri/AI yorum önbelleğini her gün 04:07'de yeniler. AI sağlayıcı
+  anahtarlarından en az biri yerel `.env` dosyasında bulunmalıdır.
 - Windows IdDaa oran işi 00:17'den başlayarak iki saatte bir çalışır (son
   çalışma 22:17). Sunucu kapalı veya internetsizse bu işler çalışamaz.
-- GitHub Actions `Match statistics sync` iş akışı her gün 01:07 UTC'de
-  (Türkiye saatiyle 04:07) çalışır. Fikstür, IdDaa oranı ve sonuç verisini
+- GitHub Actions `Günlük maç verileri ve analiz eşitleme`
+  (`daily_update.yml`, `7 1 * * *` UTC) her gün Türkiye saatiyle 04:07'de
+  çalışır. Fikstür, IdDaa oranı, sonuç ve analiz verisini
   günceller; bu, Windows işlerine ek bir yedek çalışmadır. İş akışı ayrıca
   GitHub Actions içinden elle başlatılabilir.
-- `Günlük iş akışı sağlık kontrolü` 02:25, 03:25 ve 04:25 UTC'de (Türkiye
-  saatiyle 05:25, 06:25 ve 07:25) o UTC gününde günlük iş akışının çalışıp
+- `Günlük iş akışı sağlık kontrolü` (`daily_update_watchdog.yml`,
+  `25 2-4 * * *` UTC) 05:25, 06:25 ve 07:25 Türkiye saatlerinde o günkü
+  günlük iş akışının çalışıp
   çalışmadığını denetler. Hiç çalıştırma kaydı yoksa `daily_update.yml` bir kez
   yedek olarak başlatılır; zamanlanmış ya da elle başlatılmış bir çalışma varsa
   ikinci kez tetiklenmez. Bu kontrol yalnızca hiç başlamamış akışları toparlar;
   başlamış fakat adım hatasıyla bitmiş işleri yeniden denemez. GitHub Actions
   izinlerinde `actions: write` bu yedek tetikleme için gereklidir.
-- Gece AI işi bütün yakın fikstürlerin Poisson tahminlerini önbelleğe yazar,
+- Sonuç güncelleme (`results_sync.yml`, `17 */4 * * *` UTC) Türkiye saatiyle
+  03:17, 07:17, 11:17, 15:17, 19:17 ve 23:17'de çalışır.
+- Kadro ve AI yenileme (`lineup_sync.yml`) her gün 06:17'de
+  (`17 3 * * *` UTC), ayrıca kadro sorgusu 14:00'ten ertesi gün 01:30'a kadar
+  yarım saatte bir (`*/30 11-22 * * *` UTC) çalışır. AI analiz adımı yalnızca
+  günlük 06:17 tetiklemesinde çalışır; diğer tetiklemeler kadro yeniler.
+- AI önbellek işi bütün yakın fikstürlerin Poisson tahminlerini önbelleğe yazar,
   ancak AI yorumlarını yalnızca Türkiye saatine göre o gün oynanacak maçlar
   için üretir. Groq, NVIDIA NIM ve Google Gemini sırasıyla yedeklenir. Kota veya
   sağlayıcı hatası olursa tahminler korunur; eksik yorum sayısı Actions
   günlüğüne yazılır.
+
+## Kupon üretimi
+
+Yeni kupon isteği dengeli ve karma olmak üzere iki kupon kaydeder. Yeni üretim,
+056 migration'ından sonra allowlist'e eklenen ve giriş yapmış kullanıcılarla
+sınırlıdır. Önceden kaydedilmiş kuponlar ve eski temkinli kuponlar herkese açık
+okunmaya devam eder. İlk üretici hesabını ekleme SQL'i ve migration sırası
+`db/migrations/README.md` içindedir.
 
 GitHub Actions secrets alanında `API_FOOTBALL_KEY`, `SUPABASE_URL`,
 `SUPABASE_SERVICE_ROLE_KEY` ve AI sağlayıcılarından en az birinin anahtarı
