@@ -17,5 +17,5 @@ def test_cup_warning_explains_neutral_default_and_missing_league_level_effect() 
     warning = cup_strength_warning(45, 0, 4)
 
     assert warning is not None
-    assert "lig ortalamasında kabul edilir" in warning
-    assert "lig seviyeleri" in warning
+    assert "Elo" in warning
+    assert "belirsizlik" in warning

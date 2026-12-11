@@ -46,10 +46,66 @@ def cup_strength_warning(league_id: Any, home_sample: Any, away_sample: Any) -> 
     if not is_cup_strength_sample_insufficient(league_id, home_sample, away_sample):
         return None
     return (
-        "Kupa tahmini aynı turnuvadaki geçmişe dayanıyor. En az bir takımın bu kupada "
-        "3 maçtan az geçmişi var; hiç geçmişi olmayan takım lig ortalamasında kabul edilir. "
-        "Farklı lig seviyeleri henüz tahmine yansıtılmıyor."
+        "Kupa tahmini, lig ve kupa maçlarından zaman ağırlıklı Elo gücü ile saha avantajını "
+        "hesaba katar. En az bir takımın bu kupada 3 maçtan az geçmişi olduğundan Elo "
+        "tahminindeki belirsizlik yüksektir."
     )
+
+
+def _elo_ratings_before(history: pd.DataFrame, kickoff: Any) -> tuple[dict[int, float], dict[int, int]]:
+    """Build recency-weighted Elo ratings from all completed pre-kickoff matches."""
+    prior = history.loc[history["match_date"] < kickoff].sort_values(["match_date", "id"])
+    ratings: dict[int, float] = {}
+    counts: dict[int, int] = {}
+    for match in prior.to_dict("records"):
+        try:
+            home, away = int(match["home_team_id"]), int(match["away_team_id"])
+            home_goals, away_goals = float(match["home_score"]), float(match["away_score"])
+            age_days = max(0.0, (pd.Timestamp(kickoff) - pd.Timestamp(match["match_date"])).total_seconds() / 86400)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not all(math.isfinite(value) for value in (home_goals, away_goals)):
+            continue
+        home_rating, away_rating = ratings.get(home, 1500.0), ratings.get(away, 1500.0)
+        expected_home = 1 / (1 + 10 ** ((away_rating - (home_rating + 60)) / 400))
+        actual_home = 1.0 if home_goals > away_goals else 0.5 if home_goals == away_goals else 0.0
+        recency_weight = 0.25 + 0.75 * math.exp(-age_days / 1095)
+        margin_weight = min(1.5, 1 + 0.15 * abs(home_goals - away_goals))
+        change = 24 * recency_weight * margin_weight * (actual_home - expected_home)
+        ratings[home] = home_rating + change
+        ratings[away] = away_rating - change
+        counts[home] = counts.get(home, 0) + 1
+        counts[away] = counts.get(away, 0) + 1
+    return ratings, counts
+
+
+def cup_elo_goal_means(row: dict[str, Any], history: pd.DataFrame) -> tuple[float, float] | None:
+    """Calibrate cross-competition Elo strength to recent league goal averages."""
+    kickoff = row.get("kickoff")
+    if history.empty or pd.isna(kickoff):
+        return None
+    prior = history.loc[
+        (history["match_date"] < kickoff)
+        & (history["match_date"] >= kickoff - pd.Timedelta(days=730))
+    ]
+    if len(prior) < 30:
+        return None
+    # Smooth sparse/one-sided samples toward a neutral football scoring prior.
+    home_base = (float(prior["home_score"].sum()) + 30 * 1.45) / (len(prior) + 30)
+    away_base = (float(prior["away_score"].sum()) + 30 * 1.15) / (len(prior) + 30)
+    if home_base <= 0 or away_base <= 0:
+        return None
+    ratings, counts = _elo_ratings_before(history, kickoff)
+    home_id, away_id = int(row["home_team_id"]), int(row["away_team_id"])
+    home_confidence = counts.get(home_id, 0) / (counts.get(home_id, 0) + 8)
+    away_confidence = counts.get(away_id, 0) / (counts.get(away_id, 0) + 8)
+    rating_difference = (
+        (ratings.get(home_id, 1500.0) - 1500.0) * home_confidence
+        - (ratings.get(away_id, 1500.0) - 1500.0) * away_confidence
+        + 60
+    )
+    log_ratio = max(-0.8, min(0.8, rating_difference / 400 * math.log(1.5)))
+    return home_base * math.exp(log_ratio / 2), away_base * math.exp(-log_ratio / 2)
 
 
 def _log_calculation_duration(function: Callable[P, R]) -> Callable[P, R]:
@@ -683,13 +739,29 @@ def model_match_forecast(
         (history["league_id"] == int(league_id))
         & (history["match_date"] < kickoff)
     ]
-    if len(league_matches) < 10:
-        return None
-    tuning = recent_form_tuning or tune_recent_form_prior(league_matches)
+    is_domestic_cup = int(league_id) in DOMESTIC_CUP_LEAGUE_IDS
+    if is_domestic_cup:
+        means = cup_elo_goal_means(row, history)
+        tuning = {
+            "prior": DEFAULT_RECENT_FORM_PRIOR,
+            "status": "cup_elo",
+            "validation_matches": 0,
+            "log_loss": None,
+            "baseline_log_loss": None,
+            "selection_matches": 0,
+            "selection_folds": 0,
+            "market_metrics": {},
+        }
+        if means is None:
+            return None
+    else:
+        if len(league_matches) < 10:
+            return None
+        tuning = recent_form_tuning or tune_recent_form_prior(league_matches)
+        means = _expected_goal_means(
+            row, history, float(tuning["prior"]), use_xg=use_xg
+        )
     recent_form_prior = float(tuning["prior"])
-    means = _expected_goal_means(
-        row, history, recent_form_prior, use_xg=use_xg
-    )
     if means is None:
         return None
     expected_home, expected_away = means
@@ -723,6 +795,7 @@ def model_match_forecast(
         "most_likely_score": f"{most_likely[0]}–{most_likely[1]}",
         "score_matrix": score_matrix,
         "history_count": len(league_matches),
+        "strength_method": "recency_weighted_elo" if is_domestic_cup else "recent_form",
         "home_sample": len(home_recent),
         "away_sample": len(away_recent),
         "recent_form_prior": recent_form_prior,
