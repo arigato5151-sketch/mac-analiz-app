@@ -74,7 +74,7 @@ from app.components.data import (
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 # Bump this when forecast logic or the persisted analysis JSON contract changes.
-ANALYSIS_MODEL_VERSION = "form_poisson_ai_v20"
+ANALYSIS_MODEL_VERSION = "form_poisson_ai_v21"
 XG_SHADOW_MODEL_VERSION = f"{ANALYSIS_MODEL_VERSION}_xg_shadow_v1"
 NON_PLAYABLE_MATCH_STATUSES = {"postponed", "cancelled", "unlisted"}
 
@@ -1597,6 +1597,15 @@ def render_ai_analysis_feedback(match_id: int, analysis: str) -> None:
     st.success("Geri bildirimin alındı. Teşekkürler.")
 
 
+def _rank_coupon_candidates(
+    candidates: list[dict[str, Any]], profile: str
+) -> list[dict[str, Any]]:
+    """Rank a profile's markets without changing its risk policy."""
+    if profile == "low":
+        return sorted(candidates, key=lambda item: item["probability"], reverse=True)
+    return sorted(candidates, key=lambda item: abs(item["probability"] - 0.55))
+
+
 def coupon_market_candidates(row: dict[str, Any], forecast: dict[str, Any]) -> list[dict[str, Any]]:
     """Build model-derived single-match selections for the automatic coupon."""
     matrix = forecast["score_matrix"]
@@ -1796,15 +1805,7 @@ def render_auto_coupon(
             for family, candidates in family_markets.items():
                 # Keep one option per market family and profile to keep the AI
                 # request small while preserving several distinct match scenarios.
-                ranked = sorted(
-                    candidates.values(),
-                    key=lambda item: (
-                        item["probability"]
-                        if profile == "low"
-                        else -abs(item["probability"] - 0.55)
-                    ),
-                    reverse=profile == "low",
-                )
+                ranked = _rank_coupon_candidates(list(candidates.values()), profile)
                 for candidate in ranked[:1]:
                     candidate_id = (
                         f"{match_id}:"

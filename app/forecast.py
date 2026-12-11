@@ -710,11 +710,16 @@ def model_half_forecast(
             team_home = int(match["home_team_id"]) == team
             scored.append(float(match["period_home"] if team_home else match["period_away"]))
             conceded.append(float(match["period_away"] if team_home else match["period_home"]))
-        baseline_for = league_home if is_home else league_away
-        baseline_against = league_away if is_home else league_home
+        # Recent team samples mix home and away fixtures, so normalize both
+        # scoring and conceding against the same venue-neutral league rate.
+        mixed_venue_baseline = (league_home + league_away) / 2
         shrink = len(recent) / (len(recent) + 5)
-        attack = 1 + shrink * (sum(scored) / len(scored) / max(0.05, baseline_for) - 1)
-        weakness = 1 + shrink * (sum(conceded) / len(conceded) / max(0.05, baseline_against) - 1)
+        attack = 1 + shrink * (
+            sum(scored) / len(scored) / max(0.05, mixed_venue_baseline) - 1
+        )
+        weakness = 1 + shrink * (
+            sum(conceded) / len(conceded) / max(0.05, mixed_venue_baseline) - 1
+        )
         return max(0.25, attack), max(0.25, weakness), len(recent)
 
     home_attack, away_defense, home_n = recent_strength(row["home_team_id"], True)
