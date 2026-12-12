@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import json
 import time
 from typing import Any
 
@@ -128,25 +130,63 @@ def _refresh(session: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
+def _serialize_auth_cookie(session: dict[str, Any]) -> str:
+    """Encode the current Supabase session so reloads do not rotate valid tokens."""
+    session_data = {
+        key: session.get(key)
+        for key in ("access_token", "refresh_token", "expires_at", "user_id", "email")
+    }
+    payload = json.dumps(session_data, separators=(",", ":")).encode("utf-8")
+    return "v1." + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _session_from_auth_cookie(value: str) -> dict[str, Any] | None:
+    """Decode current session cookies and accept legacy refresh-token-only cookies."""
+    if not value.startswith("v1."):
+        return {"refresh_token": value} if value else None
+    try:
+        encoded = value[3:]
+        payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
+        session = json.loads(payload)
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(session, dict) or not session.get("refresh_token"):
+        return None
+    if not session.get("access_token"):
+        return None
+    return session
+
+
 def get_auth_session(*, refresh_token: str | None = None) -> dict[str, Any] | None:
     """Return the current session, restoring it from the browser after a reload."""
     if st.session_state.get(AUTH_CLEAR_COOKIE_KEY):
         return None
     session = st.session_state.get(AUTH_SESSION_KEY)
     if not isinstance(session, dict):
-        refresh_token = refresh_token or st.context.cookies.get(AUTH_REFRESH_COOKIE)
-        if not refresh_token:
+        cookie_value = refresh_token or st.context.cookies.get(AUTH_REFRESH_COOKIE)
+        if not cookie_value:
             return None
-        session = {"refresh_token": str(refresh_token)}
-        try:
-            session = _refresh(session)
-        except AuthError:
+        session = _session_from_auth_cookie(str(cookie_value))
+        if session is None:
             st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
             st.session_state[AUTH_NOTICE_KEY] = (
                 "warning",
-                "Oturum yenilenemedi. Devam etmek için yeniden giriş yapın.",
+                "Oturum bilgisi okunamadı. Devam etmek için yeniden giriş yapın.",
             )
             return None
+        if (
+            not session.get("access_token")
+            or int(session.get("expires_at") or 0) <= int(time.time()) + 60
+        ):
+            try:
+                session = _refresh(session)
+            except AuthError:
+                st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
+                st.session_state[AUTH_NOTICE_KEY] = (
+                    "warning",
+                    "Oturum yenilenemedi. Devam etmek için yeniden giriş yapın.",
+                )
+                return None
         st.session_state[AUTH_SESSION_KEY] = session
         return session
     if int(session.get("expires_at") or 0) > int(time.time()) + 60:
@@ -231,11 +271,11 @@ def render_auth_sidebar() -> None:
         cookie_manager.delete(AUTH_REFRESH_COOKIE)
         session = None
     elif session:
-        refresh_token = str(session.get("refresh_token") or "")
-        if refresh_token and cookie_manager.get(AUTH_REFRESH_COOKIE) != refresh_token:
+        serialized_session = _serialize_auth_cookie(session)
+        if cookie_manager.get(AUTH_REFRESH_COOKIE) != serialized_session:
             cookie_manager.set(
                 AUTH_REFRESH_COOKIE,
-                refresh_token,
+                serialized_session,
                 path="/",
                 max_age=AUTH_COOKIE_MAX_AGE_SECONDS,
                 secure=True,

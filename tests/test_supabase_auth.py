@@ -270,3 +270,32 @@ def test_auth_session_can_restore_from_component_cookie_when_request_cookie_is_m
 
     assert auth.get_auth_session(refresh_token="component-refresh-token") == refreshed
     assert refresh_calls == [{"refresh_token": "component-refresh-token"}]
+
+
+def test_auth_session_reuses_valid_session_cookie_without_rotating_refresh_token(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app import auth
+
+    session_state: dict[str, Any] = {}
+    session = {
+        "access_token": "valid-access-token",
+        "refresh_token": "valid-refresh-token",
+        "expires_at": 4_000_000_000,
+        "user_id": "user-123",
+        "email": "user@example.com",
+    }
+    monkeypatch.setattr(auth.st, "session_state", session_state)
+    monkeypatch.setattr(auth.st, "context", SimpleNamespace(cookies={}))
+    monkeypatch.setattr(
+        auth,
+        "_refresh",
+        lambda _: pytest.fail("Geçerli oturum çerezi gereksiz yere döndürülmemeli."),
+    )
+
+    serialized = auth._serialize_auth_cookie(session)
+
+    assert auth.get_auth_session(refresh_token=serialized) == session
+    assert session_state[auth.AUTH_SESSION_KEY] == session
