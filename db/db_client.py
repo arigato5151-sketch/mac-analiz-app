@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from time import perf_counter, sleep
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -17,6 +18,35 @@ class DatabaseError(RuntimeError):
 
 
 LOG = logging.getLogger(__name__)
+
+_POSTGREST_ERROR_CODE = re.compile(r"^[A-Z0-9]{5}$")
+_SAFE_POSTGREST_MESSAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ,.:'()/_-]{0,199}$")
+
+
+def _rpc_error_context(response: requests.Response, resource: str) -> str:
+    """Expose only a bounded PostgREST code/message for RPC failures."""
+    if not resource.startswith("rpc/"):
+        return ""
+    try:
+        payload = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    code = payload.get("code")
+    if not isinstance(code, str) or not _POSTGREST_ERROR_CODE.fullmatch(code):
+        return ""
+    message = payload.get("message")
+    if (
+        not isinstance(message, str)
+        or not _SAFE_POSTGREST_MESSAGE.fullmatch(message)
+        or "token" in message.casefold()
+        or "bearer" in message.casefold()
+        or "http://" in message.casefold()
+        or "https://" in message.casefold()
+    ):
+        return f" [{code}]"
+    return f" [{code}: {message}]"
 
 
 def _build_session(*, retry_total: int = 4) -> requests.Session:
@@ -103,6 +133,7 @@ class SupabaseRestClient:
             )
             raise DatabaseError(
                 f"Supabase {method} {table} failed ({response.status_code})"
+                f"{_rpc_error_context(response, table)}"
             )
         if not response.content:
             LOG.info(
