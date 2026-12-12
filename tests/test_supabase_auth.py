@@ -177,6 +177,56 @@ def test_database_errors_do_not_expose_body_or_credentials_in_logs(
     assert fake_jwt not in caplog.text
 
 
+def test_rpc_database_error_exposes_only_safe_postgrest_code_and_message() -> None:
+    session = FakeSession(
+        FakeResponse(
+            ok=False,
+            text="ignored raw body",
+            payload={
+                "code": "P0001",
+                "message": "AI coupon generation is restricted to authorized users",
+                "details": "sensitive row detail",
+                "hint": "sensitive SQL hint",
+            },
+        )
+    )
+    session.response.status_code = 400
+    client = SupabaseRestClient(
+        "https://example.supabase.co", "test-service-key", session=session
+    )
+
+    with pytest.raises(DatabaseError) as error:
+        client.rpc("create_ai_coupon_runs", {})
+
+    assert "P0001" in str(error.value)
+    assert "AI coupon generation is restricted to authorized users" in str(error.value)
+    assert "sensitive row detail" not in str(error.value)
+    assert "sensitive SQL hint" not in str(error.value)
+
+
+def test_rpc_database_error_hides_credential_like_messages() -> None:
+    session = FakeSession(
+        FakeResponse(
+            ok=False,
+            text="ignored raw body",
+            payload={
+                "code": "P0001",
+                "message": "Bearer token: secret-value",
+            },
+        )
+    )
+    session.response.status_code = 400
+    client = SupabaseRestClient(
+        "https://example.supabase.co", "test-service-key", session=session
+    )
+
+    with pytest.raises(DatabaseError) as error:
+        client.rpc("create_ai_coupon_runs", {})
+
+    assert "P0001" in str(error.value)
+    assert "secret-value" not in str(error.value)
+
+
 def test_successful_supabase_request_logs_duration_without_query_values(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
