@@ -50,6 +50,21 @@ def get_authenticated_db() -> AuthenticatedSupabaseRestClient:
     )
 
 
+def is_coupon_generator_authorized() -> bool:
+    """Check the signed-in user against the server-managed allowlist."""
+    session = get_auth_session()
+    user_id = str(session.get("user_id") or "") if session else ""
+    if not user_id:
+        return False
+    rows = get_authenticated_db().select(
+        "ai_coupon_generators",
+        columns="user_id",
+        filters={"user_id": f"eq.{user_id}"},
+        limit=1,
+    )
+    return bool(rows)
+
+
 def submit_ai_analysis_feedback(
     *,
     match_id: int,
@@ -101,8 +116,8 @@ def submit_ai_coupon_runs(
     ai_model: str,
     coupons: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Persist two validated AI coupons through the bounded public RPC."""
-    db = get_db()
+    """Persist two validated AI coupons through the authenticated RPC."""
+    db = get_authenticated_db()
     requested_markets: set[tuple[int, str]] = set()
     for coupon in coupons:
         for pick in coupon.get("picks", []):

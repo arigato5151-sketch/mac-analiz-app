@@ -26,13 +26,15 @@ jobs:
       - name: Bağımlılık ve denetim araçlarını kur
         run: |
           python -m pip install --disable-pip-version-check -r requirements.txt
-          python -m pip install --disable-pip-version-check ruff pytest
+          python -m pip install --disable-pip-version-check ruff pytest pip-audit
       - name: Python dosyalarını derle
         run: python -m compileall -q app config data_pipeline db tests
       - name: Ruff kod denetimini çalıştır
         run: python -m ruff check .
       - name: Python testlerini çalıştır
         run: python -m pytest -q
+      - name: Bağımlılık güvenlik denetimini çalıştır
+        run: python -m pip_audit -r requirements.txt
       - name: SQL geçişlerini doğrula
         run: python -m db.migrations --validate
       - name: Ayrıntılı Telegram raporunu gönder

@@ -209,3 +209,93 @@ def test_migration_ledger_comparison_is_exercised_with_source_checksums() -> Non
         "mismatched": [],
         "unknown": [],
     }
+
+
+def test_auth_session_is_restored_from_refresh_cookie_after_page_reload(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app import auth
+
+    session_state: dict[str, Any] = {}
+    monkeypatch.setattr(auth.st, "session_state", session_state)
+    monkeypatch.setattr(
+        auth.st,
+        "context",
+        SimpleNamespace(cookies={auth.AUTH_REFRESH_COOKIE: "persisted-refresh-token"}),
+    )
+    refreshed = {
+        "access_token": "new-access-token",
+        "refresh_token": "rotated-refresh-token",
+        "expires_at": 4_000_000_000,
+        "user_id": "user-123",
+        "email": "user@example.com",
+    }
+    refresh_calls: list[dict[str, Any]] = []
+
+    def fake_refresh(session: dict[str, Any]) -> dict[str, Any]:
+        refresh_calls.append(session)
+        return refreshed
+
+    monkeypatch.setattr(auth, "_refresh", fake_refresh)
+
+    assert auth.get_auth_session() == refreshed
+    assert refresh_calls == [{"refresh_token": "persisted-refresh-token"}]
+    assert session_state[auth.AUTH_SESSION_KEY] == refreshed
+
+
+def test_auth_session_can_restore_from_component_cookie_when_request_cookie_is_missing(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app import auth
+
+    session_state: dict[str, Any] = {}
+    monkeypatch.setattr(auth.st, "session_state", session_state)
+    monkeypatch.setattr(auth.st, "context", SimpleNamespace(cookies={}))
+    refreshed = {
+        "access_token": "new-access-token",
+        "refresh_token": "rotated-refresh-token",
+        "expires_at": 4_000_000_000,
+        "user_id": "user-123",
+        "email": "user@example.com",
+    }
+    refresh_calls: list[dict[str, Any]] = []
+
+    def fake_refresh(session: dict[str, Any]) -> dict[str, Any]:
+        refresh_calls.append(session)
+        return refreshed
+
+    monkeypatch.setattr(auth, "_refresh", fake_refresh)
+
+    assert auth.get_auth_session(refresh_token="component-refresh-token") == refreshed
+    assert refresh_calls == [{"refresh_token": "component-refresh-token"}]
+
+
+def test_auth_session_reuses_valid_session_cookie_without_rotating_refresh_token(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app import auth
+
+    session_state: dict[str, Any] = {}
+    session = {
+        "access_token": "valid-access-token",
+        "refresh_token": "valid-refresh-token",
+        "expires_at": 4_000_000_000,
+        "user_id": "user-123",
+        "email": "user@example.com",
+    }
+    monkeypatch.setattr(auth.st, "session_state", session_state)
+    monkeypatch.setattr(auth.st, "context", SimpleNamespace(cookies={}))
+    monkeypatch.setattr(
+        auth,
+        "_refresh",
+        lambda _: pytest.fail("Geçerli oturum çerezi gereksiz yere döndürülmemeli."),
+    )
+
+    serialized = auth._serialize_auth_cookie(session)
+
+    assert auth.get_auth_session(refresh_token=serialized) == session
+    assert session_state[auth.AUTH_SESSION_KEY] == session

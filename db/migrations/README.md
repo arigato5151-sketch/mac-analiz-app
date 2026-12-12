@@ -44,6 +44,18 @@ Migration `053_match_odds_diagnostics.sql` stores one IdDaa odds-check result pe
 
 Migration `055_ai_coupon_two_variants.sql` limits newly generated AI coupons to the balanced and mixed profiles. The RPC accepts exactly those two variants; earlier saved cautious coupons remain available in history.
 
+Migration `056_ai_coupon_authorization_security.sql` keeps saved coupon reads public while requiring a signed-in, allowlisted user to create new coupons. Its RPC derives settlement and market family from the fixture's team names and submitted market, then checks the cached model recommendation. It rate-limits by authenticated user ID and accepts only the three configured production provider/model identifiers. After applying migrations through `056`, add the first authorized account in the SQL Editor by email:
+
+```sql
+INSERT INTO public.ai_coupon_generators (user_id)
+SELECT id
+FROM auth.users
+WHERE lower(email) = lower('YOUR_LOGIN_EMAIL')
+ON CONFLICT (user_id) DO NOTHING;
+```
+
+The selected account must already exist in Supabase Auth. To authorize another account, run the same statement with its email; removal is `DELETE FROM public.ai_coupon_generators WHERE user_id = '<auth user UUID>';`.
+
 Nightly analysis may use the previous 30 days of feedback as style guidance only after at least five votes are present. The pipeline passes aggregate helpful rate and fixed issue-code counts; it does not expose match IDs, session IDs, hashes, or comment text to Gemini. Feedback cannot alter model probabilities or match facts.
 
 The `Confirmed lineups refresh` workflow polls imminent fixtures. It resolves the IdDaa match to an API-Football fixture only when the competition, both home/away team names, kickoff window, and one-to-one candidate check all agree; ambiguous or partial lineups are skipped. API-Football documents lineups as typically appearing 20–40 minutes before kickoff, with competition-dependent coverage, so missing lineups are normal and are never inferred.

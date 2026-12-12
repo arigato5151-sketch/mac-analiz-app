@@ -25,6 +25,7 @@ from app.auth import render_auth_sidebar
 from app.archive_data import count_completed_match_history, load_completed_match_history
 from app.archive import render_archive
 from app.forecast import (
+    cup_strength_warning,
     market_probability_tables,
     model_corner_forecast,
     model_half_forecast,
@@ -56,6 +57,7 @@ from app.coupon_results import (
 from config.settings import get_optional_setting
 from app.components.data import (
     get_db,
+    is_coupon_generator_authorized,
     load_league_match_history,
     load_match_statistics_check_times,
     load_match_day,
@@ -74,7 +76,7 @@ from app.components.data import (
 
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 # Bump this when forecast logic or the persisted analysis JSON contract changes.
-ANALYSIS_MODEL_VERSION = "form_poisson_ai_v20"
+ANALYSIS_MODEL_VERSION = "form_poisson_ai_v22"
 XG_SHADOW_MODEL_VERSION = f"{ANALYSIS_MODEL_VERSION}_xg_shadow_v1"
 NON_PLAYABLE_MATCH_STATUSES = {"postponed", "cancelled", "unlisted"}
 
@@ -336,6 +338,11 @@ def render_model_forecast(
     if forecast is None:
         st.info("Bu ligde model tahmini üretmek için yeterli maç geçmişi yok.")
         return None, None
+    warning = cup_strength_warning(
+        row.get("league_id"), forecast.get("home_sample"), forecast.get("away_sample")
+    )
+    if warning:
+        st.warning(warning)
     corners = (
         precomputed.get("corners")
         if precomputed is not None
@@ -471,6 +478,10 @@ def render_model_forecast(
             )
         else:
             tuning_note = "Ayrı değerlendirme için yeterli geçmiş maç bulunmadığından varsayılan form ağırlığı kullanılıyor. "
+            st.info(
+                "Form ağırlığı doğrulaması ve geçmiş performans metrikleri için yetersiz veri var. "
+                "En az 30 maçlık bağımsız değerlendirme örneği gerektiğinden metrikler gösterilmiyor."
+            )
         st.caption(
             f"Bağımsız Poisson modeli · lig ortalaması ve takımların aynı ligdeki son maçları. "
             f"Lig örneklemi: {forecast['history_count']} maç; takım örneklemi: "
@@ -491,6 +502,11 @@ def render_model_forecast(
                 evaluation_rows.append({
                     "Market": market_labels[market],
                     "Örnek": metrics["sample_size"],
+                    "Durum": (
+                        "Yetersiz veri"
+                        if metrics["status"] == "insufficient_data"
+                        else "Değerlendirildi"
+                    ),
                     "Model log-loss": metrics["model_log_loss"],
                     "Sabit log-loss": metrics["baseline_log_loss"],
                     "Model Brier": metrics["model_brier_score"],
@@ -1597,68 +1613,13 @@ def render_ai_analysis_feedback(match_id: int, analysis: str) -> None:
     st.success("Geri bildirimin alındı. Teşekkürler.")
 
 
-def coupon_market_candidates(row: dict[str, Any], forecast: dict[str, Any]) -> list[dict[str, Any]]:
-    """Build model-derived single-match selections for the automatic coupon."""
-    matrix = forecast["score_matrix"]
-    home, away = row["home_name"], row["away_name"]
-
-    def chance(predicate: Any) -> float:
-        return sum(
-            matrix[h][a]
-            for h in range(len(matrix))
-            for a in range(len(matrix[h]))
-            if predicate(h, a)
-        )
-
-    candidates = [
-        ("1X", "Çifte şans", chance(lambda h, a: h >= a), "Ev sahibi yenilmez."),
-        ("X2", "Çifte şans", chance(lambda h, a: a >= h), "Deplasman yenilmez."),
-        ("12", "Çifte şans", chance(lambda h, a: h != a), "Maç berabere bitmez."),
-        (f"1 · {home}", "Maç sonucu", forecast["home_win"], f"{home} galibiyeti."),
-        ("X · Beraberlik", "Maç sonucu", forecast["draw"], "Maç berabere biter."),
-        (f"2 · {away}", "Maç sonucu", forecast["away_win"], f"{away} galibiyeti."),
-        ("0,5 gol üst", "Toplam gol", chance(lambda h, a: h + a >= 1), "Maçta en az bir gol çıkar."),
-        ("0,5 gol alt", "Toplam gol", chance(lambda h, a: h + a == 0), "Maç golsüz berabere biter."),
-        ("1,5 gol üst", "Toplam gol", chance(lambda h, a: h + a >= 2), "Maçta en az iki gol çıkar."),
-        ("1,5 gol alt", "Toplam gol", chance(lambda h, a: h + a <= 1), "Maçta en fazla bir gol çıkar."),
-        ("2,5 gol üst", "Toplam gol", chance(lambda h, a: h + a >= 3), "Maçta en az üç gol çıkar."),
-        ("2,5 gol alt", "Toplam gol", chance(lambda h, a: h + a <= 2), "Maçta en fazla iki gol çıkar."),
-        ("3,5 gol üst", "Toplam gol", chance(lambda h, a: h + a >= 4), "Maçta en az dört gol çıkar."),
-        ("3,5 gol alt", "Toplam gol", chance(lambda h, a: h + a <= 3), "Maçta en fazla üç gol çıkar."),
-        ("4,5 gol üst", "Toplam gol", chance(lambda h, a: h + a >= 5), "Maçta en az beş gol çıkar."),
-        ("4,5 gol alt", "Toplam gol", chance(lambda h, a: h + a <= 4), "Maçta en fazla dört gol çıkar."),
-        ("Karşılıklı gol var", "Karşılıklı gol", forecast["btts"], "İki takım da gol atar."),
-        ("Karşılıklı gol yok", "Karşılıklı gol", 1 - forecast["btts"], "Takımlardan en az biri gol atamaz."),
-        (f"{home} 0,5 gol üst", "Takım golü", chance(lambda h, a: h >= 1), f"{home} en az bir gol atar."),
-        (f"{home} 0,5 gol alt", "Takım golü", chance(lambda h, a: h == 0), f"{home} gol atamaz."),
-        (f"{away} 0,5 gol üst", "Takım golü", chance(lambda h, a: a >= 1), f"{away} en az bir gol atar."),
-        (f"{away} 0,5 gol alt", "Takım golü", chance(lambda h, a: a == 0), f"{away} gol atamaz."),
-        (f"{home} 1,5 gol üst", "Takım golü", chance(lambda h, a: h >= 2), f"{home} en az iki gol atar."),
-        (f"{home} 1,5 gol alt", "Takım golü", chance(lambda h, a: h <= 1), f"{home} en fazla bir gol atar."),
-        (f"{away} 1,5 gol üst", "Takım golü", chance(lambda h, a: a >= 2), f"{away} en az iki gol atar."),
-        (f"{away} 1,5 gol alt", "Takım golü", chance(lambda h, a: a <= 1), f"{away} en fazla bir gol atar."),
-        (f"{home} 2,5 gol üst", "Takım golü", chance(lambda h, a: h >= 3), f"{home} en az üç gol atar."),
-        (f"{away} 2,5 gol üst", "Takım golü", chance(lambda h, a: a >= 3), f"{away} en az üç gol atar."),
-        (f"{home} kazanır · KG yok", "Birleşik seçim", chance(lambda h, a: h > a and a == 0), f"{home} kazanır ve {away} gol atamaz."),
-        (f"{away} kazanır · KG yok", "Birleşik seçim", chance(lambda h, a: a > h and h == 0), f"{away} kazanır ve {home} gol atamaz."),
-        (f"{home} kazanır · 2,5 üst", "Birleşik seçim", chance(lambda h, a: h > a and h + a >= 3), f"{home} kazanır ve toplam gol en az üç olur."),
-        (f"{away} kazanır · 2,5 üst", "Birleşik seçim", chance(lambda h, a: a > h and h + a >= 3), f"{away} kazanır ve toplam gol en az üç olur."),
-        ("1X ve 1,5 gol üst", "Birleşik seçim", chance(lambda h, a: h >= a and h + a >= 2), "Ev sahibi yenilmez ve en az iki gol çıkar."),
-        ("X2 ve 1,5 gol üst", "Birleşik seçim", chance(lambda h, a: a >= h and h + a >= 2), "Deplasman yenilmez ve en az iki gol çıkar."),
-        ("1X ve 3,5 gol alt", "Birleşik seçim", chance(lambda h, a: h >= a and h + a <= 3), "Ev sahibi yenilmez ve en fazla üç gol çıkar."),
-        ("X2 ve 3,5 gol alt", "Birleşik seçim", chance(lambda h, a: a >= h and h + a <= 3), "Deplasman yenilmez ve en fazla üç gol çıkar."),
-    ]
-    for score_h in range(len(matrix)):
-        for score_a in range(len(matrix[score_h])):
-            candidates.append((
-                f"Tam skor {score_h}–{score_a}", "Tam skor", matrix[score_h][score_a],
-                f"Modelin bu kesin skora verdiği olasılık {matrix[score_h][score_a]:.1%}.",
-            ))
-    return [
-        {"selection": label, "market": market, "probability": float(probability), "reason": reason}
-        for label, market, probability, reason in candidates
-        if math.isfinite(float(probability)) and 0 < float(probability) < 1
-    ]
+def _rank_coupon_candidates(
+    candidates: list[dict[str, Any]], profile: str
+) -> list[dict[str, Any]]:
+    """Rank a profile's markets without changing its risk policy."""
+    if profile == "low":
+        return sorted(candidates, key=lambda item: item["probability"], reverse=True)
+    return sorted(candidates, key=lambda item: abs(item["probability"] - 0.55))
 
 
 def render_auto_coupon(
@@ -1679,6 +1640,9 @@ def render_auto_coupon(
         "İki kuponda aynı maçın aynı pazarı tekrarlanmaz. "
         "Kupon kartları model olasılığına dayalı istatistiksel tahmindir, kazanç garantisi değildir."
     )
+    can_generate_as_user = is_coupon_generator_authorized()
+    if not can_generate_as_user:
+        st.info("Kupon üretimi yalnızca yetkili hesaplara açıktır. Kayıtlı kuponları görüntüleyebilirsiniz.")
     matches = pd.DataFrame(matches_data)
     team_names = dict(zip(teams.get("id", []), teams.get("name", []))) if not teams.empty else {}
     analyses_by_id = {
@@ -1796,15 +1760,7 @@ def render_auto_coupon(
             for family, candidates in family_markets.items():
                 # Keep one option per market family and profile to keep the AI
                 # request small while preserving several distinct match scenarios.
-                ranked = sorted(
-                    candidates.values(),
-                    key=lambda item: (
-                        item["probability"]
-                        if profile == "low"
-                        else -abs(item["probability"] - 0.55)
-                    ),
-                    reverse=profile == "low",
-                )
+                ranked = _rank_coupon_candidates(list(candidates.values()), profile)
                 for candidate in ranked[:1]:
                     candidate_id = (
                         f"{match_id}:"
@@ -1920,7 +1876,8 @@ def render_auto_coupon(
     if not has_ai_provider:
         st.info("AI kupon üretimi için Google, Groq veya NVIDIA API anahtarı ayarlanmalı.")
     can_generate = (
-        medium_profile_matches >= legs
+        can_generate_as_user
+        and medium_profile_matches >= legs
         and mixed_profile_matches >= legs
         and has_ai_provider
     )
@@ -2107,7 +2064,7 @@ def render_auto_coupon(
                         f"{selection_label}"
                     )
                     if item.get("ai_reason"):
-                        st.caption(str(item["ai_reason"]))
+                        _render_coupon_reason(str(item["ai_reason"]))
                     kickoff = pd.to_datetime(
                         match.get("match_date"), utc=True, errors="coerce"
                     )
@@ -2118,6 +2075,11 @@ def render_auto_coupon(
         "Birleşik kupon olasılığı maçların bağımsız olduğunu varsayarak yaklaşık hesaplanır; "
         "kupon tutma veya bahis kazancı garantisi değildir. Sonuçlar maç skorları kesinleşince otomatik güncellenir."
     )
+
+
+def _render_coupon_reason(reason: str) -> None:
+    """Display AI generated reason text without parsing Markdown or links."""
+    st.text(reason)
 
 
 def render_coupon_results(teams: pd.DataFrame) -> None:
