@@ -1622,6 +1622,15 @@ def _rank_coupon_candidates(
     return sorted(candidates, key=lambda item: abs(item["probability"] - 0.55))
 
 
+def _coupon_ai_models() -> dict[str, str]:
+    """Return provider models accepted by create_ai_coupon_runs."""
+    return {
+        "Google Gemini": "gemini-3.8-flash",
+        "Groq": "openai/gpt-oss-20b",
+        "NVIDIA NIM": "nvidia/nemotron-3-ultra-550b-a55b",
+    }
+
+
 def render_auto_coupon(
     matches_data: list[dict[str, Any]],
     analyses_data: list[dict[str, Any]],
@@ -1843,14 +1852,15 @@ def render_auto_coupon(
         return "".join(get_optional_setting(name).replace("\ufeff", "").split())
 
     google_api_key = api_key_setting("GOOGLE_API_KEY")
-    google_model = get_optional_setting("GOOGLE_MODEL", "gemini-3.8-flash")
+    coupon_models = _coupon_ai_models()
+    google_model = coupon_models["Google Gemini"]
     fallback_providers = [
         {
             "provider": "openai_compatible",
             "name": "Groq",
             "api_key": api_key_setting("GROQ_API_KEY"),
             "base_url": "https://api.groq.com/openai/v1",
-            "model": get_optional_setting("GROQ_MODEL", "openai/gpt-oss-20b"),
+            "model": coupon_models["Groq"],
             "reasoning_effort": "low",
             "max_output_tokens": 4096,
             "request_timeout_seconds": 45,
@@ -1860,9 +1870,7 @@ def render_auto_coupon(
             "name": "NVIDIA NIM",
             "api_key": api_key_setting("NVIDIA_API_KEY"),
             "base_url": "https://integrate.api.nvidia.com/v1",
-            "model": get_optional_setting(
-                "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"
-            ),
+            "model": coupon_models["NVIDIA NIM"],
             "extra_body": {
                 "chat_template_kwargs": {"enable_thinking": False}
             },

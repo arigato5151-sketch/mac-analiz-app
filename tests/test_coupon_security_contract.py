@@ -1,6 +1,9 @@
 from pathlib import Path
 
+import pytest
+
 from app.components import data
+from db.db_client import DatabaseError
 
 
 MIGRATION = Path("db/migrations/056_ai_coupon_authorization_security.sql")
@@ -22,6 +25,11 @@ def test_coupon_rpc_authorizes_user_and_derives_settlement_and_market_family() -
     assert "'groq: openai/gpt-oss-20b'" in sql
     assert "'nvidia nim: nvidia/nemotron-3-ultra-550b-a55b'" in sql
     assert "where run.generator_user_id = current_user_id" in sql
+    assert data.AI_COUPON_ALLOWED_MODELS == {
+        "Google Gemini: gemini-3.8-flash",
+        "Groq: openai/gpt-oss-20b",
+        "NVIDIA NIM: nvidia/nemotron-3-ultra-550b-a55b",
+    }
 
 
 def test_coupon_submission_uses_user_token_client(monkeypatch) -> None:
@@ -48,6 +56,38 @@ def test_coupon_submission_uses_user_token_client(monkeypatch) -> None:
     )
 
     assert len(rows) == 2
+
+
+def test_coupon_submission_rejects_ai_model_outside_rpc_allowlist(monkeypatch) -> None:
+    class FakeDb:
+        def select_all(self, *_args, **_kwargs):
+            return []
+
+        def rpc(self, *_args, **_kwargs):
+            raise AssertionError("invalid model must be rejected before RPC")
+
+    monkeypatch.setattr(data, "get_authenticated_db", lambda: FakeDb())
+
+    with pytest.raises(DatabaseError, match="AI modeli veritabanındaki izinli listede değil") as error:
+        data.submit_ai_coupon_runs(
+            request_id="00000000-0000-0000-0000-000000000001",
+            session_id="00000000-0000-0000-0000-000000000002",
+            coupon_date=__import__("datetime").date(2026, 12, 12),
+            ai_model="Groq: llama-3.3-70b-versatile",
+            coupons=[],
+        )
+
+    assert "Groq: llama-3.3-70b-versatile" in str(error.value)
+
+
+def test_coupon_provider_models_match_rpc_allowlist() -> None:
+    from app.main import _coupon_ai_models
+
+    models = _coupon_ai_models()
+
+    assert {
+        f"{provider}: {model}" for provider, model in models.items()
+    } == data.AI_COUPON_ALLOWED_MODELS
 
 
 def test_coupon_generator_authorization_uses_supported_limited_select(monkeypatch) -> None:
