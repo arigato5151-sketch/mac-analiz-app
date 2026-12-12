@@ -128,13 +128,13 @@ def _refresh(session: dict[str, Any]) -> dict[str, Any]:
     return updated
 
 
-def get_auth_session() -> dict[str, Any] | None:
+def get_auth_session(*, refresh_token: str | None = None) -> dict[str, Any] | None:
     """Return the current session, restoring it from the browser after a reload."""
     if st.session_state.get(AUTH_CLEAR_COOKIE_KEY):
         return None
     session = st.session_state.get(AUTH_SESSION_KEY)
     if not isinstance(session, dict):
-        refresh_token = st.context.cookies.get(AUTH_REFRESH_COOKIE)
+        refresh_token = refresh_token or st.context.cookies.get(AUTH_REFRESH_COOKIE)
         if not refresh_token:
             return None
         session = {"refresh_token": str(refresh_token)}
@@ -226,7 +226,7 @@ def _handle_sign_out() -> None:
 
 def render_auth_sidebar() -> None:
     cookie_manager = stx.CookieManager(key=AUTH_COOKIE_COMPONENT_KEY)
-    session = get_auth_session()
+    session = get_auth_session(refresh_token=cookie_manager.get(AUTH_REFRESH_COOKIE))
     if st.session_state.pop(AUTH_CLEAR_COOKIE_KEY, False):
         cookie_manager.delete(AUTH_REFRESH_COOKIE)
         session = None
