@@ -50,6 +50,40 @@ def test_coupon_submission_uses_user_token_client(monkeypatch) -> None:
     assert len(rows) == 2
 
 
+def test_coupon_generator_authorization_uses_supported_limited_select(monkeypatch) -> None:
+    calls = []
+    user_id = "00000000-0000-0000-0000-000000000123"
+
+    class FakeDb:
+        def select_all(
+            self, table, *, columns="*", filters=None, order=None, page_size=1_000
+        ):
+            calls.append(("select_all", table, columns, filters, order, page_size))
+            return [{"user_id": user_id}]
+
+        def select(
+            self, table, *, columns="*", filters=None, limit=None, offset=None, order=None
+        ):
+            calls.append(("select", table, columns, filters, limit, offset, order))
+            return [{"user_id": user_id}]
+
+    monkeypatch.setattr(data, "get_auth_session", lambda: {"user_id": user_id})
+    monkeypatch.setattr(data, "get_authenticated_db", FakeDb)
+
+    assert data.is_coupon_generator_authorized()
+    assert calls == [
+        (
+            "select",
+            "ai_coupon_generators",
+            "user_id",
+            {"user_id": f"eq.{user_id}"},
+            1,
+            None,
+            None,
+        )
+    ]
+
+
 def test_coupon_reason_is_rendered_as_plain_text(monkeypatch) -> None:
     from app import main
 

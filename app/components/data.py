@@ -56,7 +56,7 @@ def is_coupon_generator_authorized() -> bool:
     user_id = str(session.get("user_id") or "") if session else ""
     if not user_id:
         return False
-    rows = get_authenticated_db().select_all(
+    rows = get_authenticated_db().select(
         "ai_coupon_generators",
         columns="user_id",
         filters={"user_id": f"eq.{user_id}"},
