@@ -7,13 +7,18 @@ from typing import Any
 
 import requests
 import streamlit as st
+import extra_streamlit_components as stx
 
 from config.settings import get_public_supabase_settings
 
 AUTH_SESSION_KEY = "_supabase_auth_session"
+AUTH_REFRESH_COOKIE = "mac_analiz_auth_refresh"
+AUTH_COOKIE_COMPONENT_KEY = "supabase_auth_cookie_manager"
+AUTH_CLEAR_COOKIE_KEY = "_supabase_auth_clear_cookie"
 AUTH_NOTICE_KEY = "_supabase_auth_notice"
 PASSWORD_WIDGET_GENERATION_KEY = "_supabase_auth_password_generation"
 AUTH_TIMEOUT_SECONDS = 10.0
+AUTH_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
 
 
 class AuthError(RuntimeError):
@@ -124,10 +129,26 @@ def _refresh(session: dict[str, Any]) -> dict[str, Any]:
 
 
 def get_auth_session() -> dict[str, Any] | None:
-    """Return the current server-side Streamlit session, refreshing near expiry."""
+    """Return the current session, restoring it from the browser after a reload."""
+    if st.session_state.get(AUTH_CLEAR_COOKIE_KEY):
+        return None
     session = st.session_state.get(AUTH_SESSION_KEY)
     if not isinstance(session, dict):
-        return None
+        refresh_token = st.context.cookies.get(AUTH_REFRESH_COOKIE)
+        if not refresh_token:
+            return None
+        session = {"refresh_token": str(refresh_token)}
+        try:
+            session = _refresh(session)
+        except AuthError:
+            st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
+            st.session_state[AUTH_NOTICE_KEY] = (
+                "warning",
+                "Oturum yenilenemedi. Devam etmek için yeniden giriş yapın.",
+            )
+            return None
+        st.session_state[AUTH_SESSION_KEY] = session
+        return session
     if int(session.get("expires_at") or 0) > int(time.time()) + 60:
         return session
 
@@ -199,11 +220,27 @@ def _handle_sign_out() -> None:
                 "Bu oturum uygulamadan kaldırıldı; Supabase bağlantısı olmadığı için sunucu oturumu iptal edilemedi.",
             )
     st.session_state.pop(AUTH_SESSION_KEY, None)
+    st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
     st.session_state[AUTH_NOTICE_KEY] = notice
 
 
 def render_auth_sidebar() -> None:
+    cookie_manager = stx.CookieManager(key=AUTH_COOKIE_COMPONENT_KEY)
     session = get_auth_session()
+    if st.session_state.pop(AUTH_CLEAR_COOKIE_KEY, False):
+        cookie_manager.delete(AUTH_REFRESH_COOKIE)
+        session = None
+    elif session:
+        refresh_token = str(session.get("refresh_token") or "")
+        if refresh_token and cookie_manager.get(AUTH_REFRESH_COOKIE) != refresh_token:
+            cookie_manager.set(
+                AUTH_REFRESH_COOKIE,
+                refresh_token,
+                path="/",
+                max_age=AUTH_COOKIE_MAX_AGE_SECONDS,
+                secure=True,
+                same_site="strict",
+            )
     with st.sidebar:
         with st.container(border=True):
             st.subheader("Hesap")
