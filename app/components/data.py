@@ -22,6 +22,14 @@ from db.db_client import (
 
 LOG = logging.getLogger(__name__)
 
+AI_COUPON_ALLOWED_MODELS = frozenset(
+    {
+        "Google Gemini: gemini-3.8-flash",
+        "Groq: openai/gpt-oss-20b",
+        "NVIDIA NIM: nvidia/nemotron-3-ultra-550b-a55b",
+    }
+)
+
 
 @st.cache_resource(show_spinner=False)
 def get_db() -> PublicSupabaseRestClient:
@@ -117,6 +125,13 @@ def submit_ai_coupon_runs(
     coupons: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Persist two validated AI coupons through the authenticated RPC."""
+    normalized_ai_model = str(ai_model).strip()
+    if normalized_ai_model not in AI_COUPON_ALLOWED_MODELS:
+        raise DatabaseError(
+            "AI modeli veritabanındaki izinli listede değil: "
+            f"{normalized_ai_model or '(boş)'}. "
+            "Google, Groq ve NVIDIA model ayarlarını izinli model değerleriyle eşleştirin."
+        )
     db = get_authenticated_db()
     requested_markets: set[tuple[int, str]] = set()
     for coupon in coupons:
