@@ -14,12 +14,17 @@ _EXACT_SCORE = re.compile(r"^Tam skor (\d+)[–-](\d+)$", re.IGNORECASE)
 _TEAM_TOTAL = re.compile(r"^(.+?) (0,5|1,5|2,5) gol (üst|alt)$", re.IGNORECASE)
 
 
+def _coupon_market_lower(value: str) -> str:
+    """Match SQL coupon normalization, independent of Turkish I collation rules."""
+    return value.translate(str.maketrans({"I": "i", "İ": "i", "ı": "i"})).lower()
+
+
 def describe_coupon_market(
     market: str, *, home_name: str, away_name: str, home_team_id: int, away_team_id: int
 ) -> dict[str, Any] | None:
     """Return a machine-readable settlement rule for a known model market."""
     label = market.strip()
-    normalized = label.casefold()
+    normalized = _coupon_market_lower(label)
     if normalized in {"1x", "x2", "12"}:
         return {"kind": "double_chance", "outcome": normalized.upper()}
     if normalized == "beraberlik":
@@ -46,15 +51,15 @@ def describe_coupon_market(
         return {
             "kind": "total_goals",
             "line": float(total_market.group(1).replace(",", ".")),
-            "outcome": total_market.group(2).casefold(),
+            "outcome": _coupon_market_lower(total_market.group(2)),
         }
 
     team_total = _TEAM_TOTAL.fullmatch(label)
     if team_total:
-        team_name = team_total.group(1).casefold()
-        if team_name == home_name.casefold():
+        team_name = _coupon_market_lower(team_total.group(1))
+        if team_name == _coupon_market_lower(home_name):
             side = "home"
-        elif team_name == away_name.casefold():
+        elif team_name == _coupon_market_lower(away_name):
             side = "away"
         else:
             return None
@@ -63,16 +68,16 @@ def describe_coupon_market(
             "side": side,
             "team_id": int(home_team_id if side == "home" else away_team_id),
             "line": float(team_total.group(2).replace(",", ".")),
-            "outcome": team_total.group(3).casefold(),
+            "outcome": _coupon_market_lower(team_total.group(3)),
         }
 
-    if normalized == f"{home_name.casefold()} kazanır ve kg yok":
+    if normalized == f"{_coupon_market_lower(home_name)} kazanır ve kg yok":
         return {"kind": "combined", "outcome": "home_win_away_zero"}
-    if normalized == f"{away_name.casefold()} kazanır ve kg yok":
+    if normalized == f"{_coupon_market_lower(away_name)} kazanır ve kg yok":
         return {"kind": "combined", "outcome": "away_win_home_zero"}
-    if normalized == f"{home_name.casefold()} kazanır ve 2,5 üst":
+    if normalized == f"{_coupon_market_lower(home_name)} kazanır ve 2,5 üst":
         return {"kind": "combined", "outcome": "home_win_over_2_5"}
-    if normalized == f"{away_name.casefold()} kazanır ve 2,5 üst":
+    if normalized == f"{_coupon_market_lower(away_name)} kazanır ve 2,5 üst":
         return {"kind": "combined", "outcome": "away_win_over_2_5"}
     return None
 

@@ -7,6 +7,9 @@ from db.db_client import DatabaseError
 
 
 MIGRATION = Path("db/migrations/056_ai_coupon_authorization_security.sql")
+TURKISH_NORMALIZATION_MIGRATION = Path(
+    "db/migrations/057_turkish_coupon_market_normalization.sql"
+)
 
 
 def test_coupon_rpc_authorizes_user_and_derives_settlement_and_market_family() -> None:
@@ -30,6 +33,26 @@ def test_coupon_rpc_authorizes_user_and_derives_settlement_and_market_family() -
         "Groq: openai/gpt-oss-20b",
         "NVIDIA NIM: nvidia/nemotron-3-ultra-550b-a55b",
     }
+
+
+def test_coupon_market_normalization_contract_matches_python_and_sql() -> None:
+    from app.coupon_results import describe_coupon_market
+
+    sql = TURKISH_NORMALIZATION_MIGRATION.read_text(encoding="utf-8")
+
+    assert "translate(p_value, 'Iİı', 'iii')" in sql
+    assert "public.coupon_market_lower(btrim(p_market))" in sql
+    assert "public.coupon_market_lower(p_home_name)" in sql
+    assert "REVOKE ALL ON FUNCTION public.coupon_market_lower(TEXT)" in sql
+    teams = {
+        "home_name": "İstanbulspor",
+        "away_name": "Iğdır FK",
+        "home_team_id": 31,
+        "away_team_id": 42,
+    }
+    assert describe_coupon_market("ISTANBULSPOR 1,5 gol üst", **teams)["side"] == "home"
+    assert describe_coupon_market("IĞDIR FK 0,5 gol alt", **teams)["side"] == "away"
+    assert describe_coupon_market("Başakşehir 1,5 gol üst", **teams) is None
 
 
 def test_coupon_submission_uses_user_token_client(monkeypatch) -> None:
