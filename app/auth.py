@@ -20,7 +20,7 @@ AUTH_CLEAR_COOKIE_KEY = "_supabase_auth_clear_cookie"
 AUTH_NOTICE_KEY = "_supabase_auth_notice"
 PASSWORD_WIDGET_GENERATION_KEY = "_supabase_auth_password_generation"
 AUTH_TIMEOUT_SECONDS = 10.0
-AUTH_COOKIE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
+AUTH_COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 class AuthError(RuntimeError):
@@ -131,29 +131,29 @@ def _refresh(session: dict[str, Any]) -> dict[str, Any]:
 
 
 def _serialize_auth_cookie(session: dict[str, Any]) -> str:
-    """Encode the current Supabase session so reloads do not rotate valid tokens."""
-    session_data = {
-        key: session.get(key)
-        for key in ("access_token", "refresh_token", "expires_at", "user_id", "email")
-    }
+    """Encode only the refresh credential needed to restore an auth session."""
+    session_data = {"refresh_token": str(session.get("refresh_token") or "")}
+    if session.get("user_id"):
+        session_data["user_id"] = str(session["user_id"])
     payload = json.dumps(session_data, separators=(",", ":")).encode("utf-8")
-    return "v1." + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    return "v2." + base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
 
 
 def _session_from_auth_cookie(value: str) -> dict[str, Any] | None:
-    """Decode current session cookies and accept legacy refresh-token-only cookies."""
-    if not value.startswith("v1."):
+    """Decode current or legacy cookies without restoring access tokens from them."""
+    if not value.startswith(("v1.", "v2.")):
         return {"refresh_token": value} if value else None
     try:
         encoded = value[3:]
         payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
-        session = json.loads(payload)
+        data = json.loads(payload)
     except (ValueError, json.JSONDecodeError):
         return None
-    if not isinstance(session, dict) or not session.get("refresh_token"):
+    if not isinstance(data, dict) or not data.get("refresh_token"):
         return None
-    if not session.get("access_token"):
-        return None
+    session = {"refresh_token": str(data["refresh_token"])}
+    if data.get("user_id"):
+        session["user_id"] = str(data["user_id"])
     return session
 
 
@@ -196,6 +196,7 @@ def get_auth_session(*, refresh_token: str | None = None) -> dict[str, Any] | No
         refreshed = _refresh(session)
     except AuthError:
         st.session_state.pop(AUTH_SESSION_KEY, None)
+        st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
         st.session_state[AUTH_NOTICE_KEY] = (
             "warning",
             "Oturum süresi doldu. Devam etmek için yeniden giriş yapın.",
