@@ -33,6 +33,31 @@ def test_describe_markets_as_deterministic_settlement_rules() -> None:
     assert describe_coupon_market("Unknown market", **kwargs) is None
 
 
+def test_turkish_team_names_match_database_case_normalization() -> None:
+    kwargs = {
+        "home_name": "İstanbulspor",
+        "away_name": "Iğdır FK",
+        "home_team_id": 31,
+        "away_team_id": 42,
+    }
+
+    assert describe_coupon_market("ISTANBULSPOR 1,5 gol üst", **kwargs) == {
+        "kind": "team_goals",
+        "side": "home",
+        "team_id": 31,
+        "line": 1.5,
+        "outcome": "üst",
+    }
+    assert describe_coupon_market("IĞDIR FK 0,5 gol alt", **kwargs) == {
+        "kind": "team_goals",
+        "side": "away",
+        "team_id": 42,
+        "line": 0.5,
+        "outcome": "alt",
+    }
+    assert describe_coupon_market("Başakşehir 1,5 gol üst", **kwargs) is None
+
+
 def test_coupon_selection_settlement_requires_final_score() -> None:
     selection = {
         "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}
