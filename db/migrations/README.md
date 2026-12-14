@@ -44,17 +44,17 @@ Migration `053_match_odds_diagnostics.sql` stores one IdDaa odds-check result pe
 
 Migration `055_ai_coupon_two_variants.sql` limits newly generated AI coupons to the balanced and mixed profiles. The RPC accepts exactly those two variants; earlier saved cautious coupons remain available in history.
 
-Migration `056_ai_coupon_authorization_security.sql` keeps saved coupon reads public while requiring a signed-in, allowlisted user to create new coupons. Its RPC derives settlement and market family from the fixture's team names and submitted market, then checks the cached model recommendation. It rate-limits by authenticated user ID and accepts only the three configured production provider/model identifiers. After applying migrations through `056`, add the first authorized account in the SQL Editor by email:
+Migration `056_ai_coupon_authorization_security.sql` keeps saved coupon reads public while requiring a signed-in, allowlisted user to create new coupons. Its RPC derives settlement and market family from the fixture's team names and submitted market, then checks the cached model recommendation. It rate-limits by authenticated user ID and accepts only the three configured production provider/model identifiers. After applying migrations through `056`, add the first authorized account in the SQL Editor using its Supabase Auth user ID:
 
 ```sql
-INSERT INTO public.ai_coupon_generators (user_id)
-SELECT id
-FROM auth.users
-WHERE lower(email) = lower('YOUR_LOGIN_EMAIL')
-ON CONFLICT (user_id) DO NOTHING;
+INSERT INTO public.ai_coupon_generators(user_id) VALUES ('<auth.users id>');
 ```
 
-The selected account must already exist in Supabase Auth. To authorize another account, run the same statement with its email; removal is `DELETE FROM public.ai_coupon_generators WHERE user_id = '<auth user UUID>';`.
+Replace `<auth.users id>` with the user's actual UUID from Supabase Dashboard → Authentication → Users. The account must already exist in Supabase Auth. To authorize another account, insert its UUID the same way; removal is `DELETE FROM public.ai_coupon_generators WHERE user_id = '<auth user UUID>';`.
+
+Migration `057_turkish_coupon_market_normalization.sql` aligns Python and SQL market-name comparison for Turkish `I`, `İ`, and `ı` characters. Deploy migrations `056` and `057` together with their compatible application code, in one maintenance window: apply `056`, then `057`, then make the matching code live. Migration `056` revokes anonymous RPC execution, so coupon creation can fail during a split rollout. Do not enable coupon creation until all three are in place.
+
+In Supabase Dashboard, keep **Authentication → Sessions → Refresh Token Rotation** enabled. The app stores only the refresh token and optional user ID in its seven-day secure, strict same-site browser cookie; access tokens stay in Streamlit's server-side session. A failed rotation clears the cookie and asks the user to sign in again.
 
 Nightly analysis may use the previous 30 days of feedback as style guidance only after at least five votes are present. The pipeline passes aggregate helpful rate and fixed issue-code counts; it does not expose match IDs, session IDs, hashes, or comment text to Gemini. Feedback cannot alter model probabilities or match facts.
 

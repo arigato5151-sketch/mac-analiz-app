@@ -55,6 +55,21 @@ def test_coupon_market_normalization_contract_matches_python_and_sql() -> None:
     assert describe_coupon_market("Başakşehir 1,5 gol üst", **teams) is None
 
 
+def test_coupon_release_and_auth_setup_are_documented() -> None:
+    readme = Path("README.md").read_text(encoding="utf-8")
+    migration_readme = Path("db/migrations/README.md").read_text(encoding="utf-8")
+    required = (
+        "056",
+        "057",
+        "INSERT INTO public.ai_coupon_generators(user_id) VALUES ('<auth.users id>');",
+        "Refresh Token Rotation",
+    )
+
+    for document in (readme, migration_readme):
+        for phrase in required:
+            assert phrase in document
+
+
 def test_coupon_submission_uses_user_token_client(monkeypatch) -> None:
     class FakeDb:
         def select_all(self, table, **_kwargs):

@@ -120,8 +120,15 @@ Windows tarafındaki zamanlanmış görevler, hata takibi ve veri saklama ayrın
 Uygulamanın kenar çubuğunda e-posta/parola ile giriş veya hesap oluşturma
 alanı bulunur. E-posta doğrulaması Supabase projesinde açıksa, doğrulama
 bağlantısını açtıktan sonra giriş yapın. Oturum belirteçleri Streamlit'in
-sunucu tarafındaki oturumunda tutulur; parola kaydedilmez. Ortak maç ekranları
-giriş yapılmadan kullanılmaya devam eder.
+sunucu tarafındaki oturumunda tutulur; tarayıcı çerezi yalnızca refresh token'ı
+ve kullanıcı kimliğini taşır. Access token çereze yazılmaz. Çerez 7 gün geçerli,
+`Secure` ve `SameSite=Strict` ayarlıdır; eski `v1` çerezi okunup sonraki yazımda
+yeni biçime geçirilir. Parola kaydedilmez. Ortak maç ekranları giriş yapılmadan
+kullanılmaya devam eder.
+
+Supabase Dashboard'da **Authentication → Sessions → Refresh Token Rotation**
+açık olmalıdır. Uygulama, dönen refresh token'ı sonraki çerez yazımında saklar;
+yenileme başarısız olursa kullanıcıdan yeniden giriş yapması istenir.
 
 Giriş yapan kullanıcılarla RLS kapsamlı PostgREST çağrısı gerektiğinde
 `app.components.data.get_authenticated_db()` kullanılmalıdır. Kullanıcı
@@ -144,3 +151,22 @@ Supabase Auth e-posta doğrulama bağlantısının uygulamanın doğru adresine
 dönmesi için Supabase Dashboard → Authentication → URL Configuration
 bölümünde Site URL ve Redirect URLs değerlerini yerel geliştirme adresine
 (`http://localhost:8501`) ve kullanılıyorsa dağıtım adresine göre ayarlayın.
+
+### AI kupon yetkisi ve dağıtım sırası
+
+AI kupon güvenlik değişiklikleri `056_ai_coupon_authorization_security.sql`,
+`057_turkish_coupon_market_normalization.sql` ve bu migration'larla uyumlu
+uygulama koduyla birlikte yayımlanmalıdır. Aynı bakım penceresinde önce 056,
+ardından 057 migration'ını uygulayın ve yeni kodu devreye alın; geçiş sırasında
+anon RPC izni kaldırılmış olacağından kupon üretimi geçici olarak hata verebilir.
+Tüm adımlar tamamlanana kadar kupon üretimini kullanıma açmayın.
+
+İlk kupon üreticisini, hesabı Supabase Auth → Users bölümünde oluşturup
+`auth.users` tablosundaki kimliğini alarak ekleyin:
+
+```sql
+INSERT INTO public.ai_coupon_generators(user_id) VALUES ('<auth.users id>');
+```
+
+`<auth.users id>` yerine kullanıcının gerçek UUID'sini yazın. Bu tablo yeni kupon
+üretme yetkisini sınırlar; kaydedilmiş kuponları görüntüleme herkese açık kalır.
