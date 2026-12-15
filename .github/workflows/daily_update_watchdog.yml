@@ -2,7 +2,9 @@ name: Günlük iş akışı sağlık kontrolü
 
 on:
   schedule:
-    - cron: "25 2-4 * * *"
+    # GitHub may delay scheduled events by many hours. Check hourly after the
+    # daily job's expected start, through the end of the Türkiye day.
+    - cron: "22 1-20 * * *"
   workflow_dispatch:
 
 permissions:
@@ -24,17 +26,22 @@ jobs:
         run: |
           set -euo pipefail
 
-          today_utc="$(date -u +%F)"
+          # The daily job is defined in Türkiye time (UTC+3). Use the local
+          # date boundary so a run after 21:00 UTC belongs to the new day.
+          today_local="$(TZ=Europe/Istanbul date +%F)"
+          local_day_start_utc="$(TZ=Europe/Istanbul date -d "${today_local} 00:00" -u +%Y-%m-%dT%H:%M:%SZ)"
           run_count="$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/daily_update.yml/runs?created=${today_utc}..${today_utc}&per_page=100" \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/daily_update.yml/runs" \
+            -f per_page=100 \
+            -f "created=>=${local_day_start_utc}" \
             --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] | length')"
 
-          echo "UTC ${today_utc} tarihinde günlük iş akışı çalıştırma sayısı: ${run_count}"
+          echo "Türkiye ${today_local} tarihinde günlük iş akışı çalıştırma sayısı: ${run_count}"
 
           if [[ "${run_count}" -gt 0 ]]; then
             echo "Günlük iş akışı zaten başlamış; yinelenen çalışma başlatılmayacak."
             exit 0
           fi
 
-          echo "Zamanlanmış tetikleme bulunamadı; günlük iş akışı yedek olarak başlatılıyor."
+          echo "Bugün günlük iş akışı başlamamış; yedek olarak başlatılıyor."
           gh workflow run daily_update.yml --ref main -f ai_only=false

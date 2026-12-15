@@ -13,13 +13,13 @@
   günceller; bu, Windows işlerine ek bir yedek çalışmadır. İş akışı ayrıca
   GitHub Actions içinden elle başlatılabilir.
 - `Günlük iş akışı sağlık kontrolü` (`daily_update_watchdog.yml`,
-  `25 2-4 * * *` UTC) 05:25, 06:25 ve 07:25 Türkiye saatlerinde o günkü
-  günlük iş akışının çalışıp
-  çalışmadığını denetler. Hiç çalıştırma kaydı yoksa `daily_update.yml` bir kez
-  yedek olarak başlatılır; zamanlanmış ya da elle başlatılmış bir çalışma varsa
-  ikinci kez tetiklenmez. Bu kontrol yalnızca hiç başlamamış akışları toparlar;
-  başlamış fakat adım hatasıyla bitmiş işleri yeniden denemez. GitHub Actions
-  izinlerinde `actions: write` bu yedek tetikleme için gereklidir.
+  `22 1-20 * * *` UTC) 04:22–23:22 Türkiye saatleri arasında saatte bir günlük
+  akış kaydını kontrol eder. Türkiye takvim gününde zamanlanmış ya da elle
+  başlatılmış bir günlük çalışma yoksa `daily_update.yml` yedek olarak
+  başlatılır; sonraki kontroller bu çalışmayı görüp yinelenen tetiklemeyi önler.
+  Bu kontrol yalnızca hiç başlamamış akışları toparlar; başlamış fakat adım
+  hatasıyla bitmiş işleri yeniden denemez. GitHub Actions izinlerinde
+  `actions: write` bu yedek tetikleme için gereklidir.
 - Sonuç güncelleme (`results_sync.yml`, `17 */4 * * *` UTC) Türkiye saatiyle
   03:17, 07:17, 11:17, 15:17, 19:17 ve 23:17'de çalışır.
 - Kadro ve AI yenileme (`lineup_sync.yml`) her gün 06:17'de
