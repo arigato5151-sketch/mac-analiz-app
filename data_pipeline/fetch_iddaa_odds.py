@@ -340,6 +340,36 @@ def contextual_team_name_match(provider_name: str, fixture_name: str) -> bool:
     return SequenceMatcher(None, provider_norm, fixture_norm).ratio() >= CONTEXTUAL_NAME_SIMILARITY_THRESHOLD
 
 
+def _collapse_exact_duplicate_fixtures(
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Collapse duplicate rows only when league, teams, and UTC kickoff match."""
+    if len(candidates) < 2:
+        return candidates
+
+    identities = {
+        (
+            int(row["league_id"]),
+            int(row["home_team_id"]),
+            int(row["away_team_id"]),
+            datetime.fromisoformat(
+                str(row["match_date"]).replace("Z", "+00:00")
+            ).astimezone(timezone.utc),
+        )
+        for row in candidates
+    }
+    if len(identities) != 1:
+        return candidates
+
+    canonical = min(candidates, key=lambda row: int(row["id"]))
+    LOG.warning(
+        "Collapsed %s identical fixture rows for odds matching; using match_id=%s",
+        len(candidates),
+        canonical["id"],
+    )
+    return [canonical]
+
+
 def _request_json(session: requests.Session, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     response = session.get(f"{BASE_URL}/{path}", params=params, timeout=30)
     response.raise_for_status()
@@ -702,6 +732,7 @@ def import_daily_odds(
                 home, away, str(row["_home_name"]), str(row["_away_name"])
             )
         ]
+        candidates = _collapse_exact_duplicate_fixtures(candidates)
         ambiguous_exact_candidates = False
         if len(candidates) > 1:
             ranked = sorted(
