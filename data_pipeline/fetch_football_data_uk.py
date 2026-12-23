@@ -85,7 +85,7 @@ FOOTBALL_DATA_TEAM_ALIASES: dict[str, tuple[str, ...]] = {
     "kaa gent": ("gent",),
     "kv mechelen": ("mechelen",),
     "union saint gilloise": ("st gilloise", "royale union saint gilloise"),
-    "o h leuven": ("oud heverlee leuven",),
+    "o h leuven": ("oud heverlee leuven", "oh leuven"),
     "sk beveren": ("beveren",),
     "standard liege": ("standard", "standard de liege"),
     "zulte waregem": ("waregem", "sv zulte waregem"),
@@ -94,10 +94,42 @@ FOOTBALL_DATA_TEAM_ALIASES: dict[str, tuple[str, ...]] = {
     "red star fc 93": ("red star", "red star fc"),
     "athletic club": ("ath bilbao", "athletic bilbao"),
     "as roma": ("roma",),
-    "amed sportif faaliyetler": ("amedspor",),
+    "amed": ("amedspor", "amed sportif faaliyetler"),
     "goztepe": ("goztep",),
-    "istanbul basaksehir": ("buyuksehyr", "istanbul buyuksehir belediyespor"),
+    "basaksehir": (
+        "buyuksehyr", "istanbul basaksehir", "istanbul buyuksehir belediyespor",
+    ),
+    "genclerbirligi": ("genclerbirligi s", "genclerbirligi sk"),
 }
+
+
+def _build_team_alias_index() -> dict[str, str]:
+    """Merge shared explicit alias groups so one club has one stable key."""
+    parent: dict[str, str] = {}
+
+    def find(value: str) -> str:
+        parent.setdefault(value, value)
+        if parent[value] != value:
+            parent[value] = find(parent[value])
+        return parent[value]
+
+    def union(left: str, right: str) -> None:
+        left_root, right_root = find(left), find(right)
+        if left_root != right_root:
+            parent[right_root] = left_root
+
+    for alias_map in (TEAM_ALIASES, FOOTBALL_DATA_TEAM_ALIASES):
+        for canonical, aliases in alias_map.items():
+            names = {normalize_team(canonical), *(normalize_team(alias) for alias in aliases)}
+            names.discard("")
+            if names:
+                first = next(iter(names))
+                for name in names:
+                    union(first, name)
+    return {value: find(value) for value in tuple(parent)}
+
+
+TEAM_ALIAS_INDEX = _build_team_alias_index()
 
 
 @dataclass(frozen=True)
@@ -114,15 +146,7 @@ class CsvFixture:
 def _alias_key(value: str) -> str:
     """Return a deterministic alias-group key; no fuzzy matching is used."""
     normalized = normalize_team(value)
-    for canonical, aliases in FOOTBALL_DATA_TEAM_ALIASES.items():
-        group = {normalize_team(canonical), *(normalize_team(alias) for alias in aliases)}
-        if normalized in group:
-            return normalize_team(canonical)
-    for canonical, aliases in TEAM_ALIASES.items():
-        group = {normalize_team(canonical), *(normalize_team(alias) for alias in aliases)}
-        if normalized in group:
-            return normalize_team(canonical)
-    return normalized
+    return TEAM_ALIAS_INDEX.get(normalized, normalized)
 
 
 def teams_match(left: str, right: str) -> bool:

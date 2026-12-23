@@ -122,3 +122,8 @@ def test_unplayed_rows_are_excluded_and_feed_aliases_are_exact() -> None:
     assert teams_match("Roma", "AS Roma")
     assert teams_match("Clermont", "Clermont Foot")
     assert teams_match("Red Star", "Red Star FC 93")
+    assert teams_match("Amed", "Amedspor")
+    assert teams_match("Amed", "Amed Sportif Faaliyetler")
+    assert teams_match("Genclerbirligi", "Gençlerbirliği S.K.")
+    assert teams_match("Buyuksehyr", "Başakşehir")
+    assert teams_match("Oud-Heverlee Leuven", "OH Leuven")
