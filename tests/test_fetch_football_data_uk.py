@@ -65,6 +65,9 @@ def test_null_statistics_are_filled_and_existing_values_are_preserved() -> None:
     assert row["away_shots_on_target"] == 3
     assert row["home_shots_source"] == "football-data.co.uk"
     assert report["leagues"]["E0"]["fields_to_fill"] == 6
+    assert len(db.updates) == 1
+    assert db.updates[0][1]["home_shots"] == 14
+    assert db.updates[0][1]["home_corners_source"] == "football-data.co.uk"
 
 
 def test_score_mismatch_and_ambiguous_match_are_not_written() -> None:

@@ -319,21 +319,23 @@ def import_fixtures(
                 column: value for column, value in fixture.metrics.items()
                 if match.get(column) is None
             }
+            values: dict[str, Any] = {}
+            filters: dict[str, str | int | float | bool] = {
+                "id": f"eq.{match['id']}",
+                "status": "eq.finished",
+            }
             for column, value in pending.items():
                 counters["fields_to_fill"] += 1
                 print(f"FILL id={match['id']} league={LEAGUE_CODES[league_id]} {column}={value}")
                 if dry_run:
                     continue
+                values[column] = value
+                filters[column] = "is.null"
                 source_column = f"{column}_source"
-                values: dict[str, Any] = {column: value}
-                filters: dict[str, str | int | float | bool] = {
-                    "id": f"eq.{match['id']}",
-                    "status": "eq.finished",
-                    column: "is.null",
-                }
                 if match.get(source_column) is None:
                     values[source_column] = SOURCE_NAME
                     filters[source_column] = "is.null"
+            if values and not dry_run:
                 db.update("matches", values, filters=filters)
         total = counters["csv_fixtures"]
         counters["match_rate_percent"] = round(100 * counters["matched"] / total, 2) if total else 0
