@@ -118,3 +118,7 @@ def test_unplayed_rows_are_excluded_and_feed_aliases_are_exact() -> None:
     assert teams_match("Hull", "Hull City")
     assert teams_match("Man United", "Manchester United")
     assert not teams_match("Man United", "Manchester City")
+    assert teams_match("Ath Bilbao", "Athletic Club")
+    assert teams_match("Roma", "AS Roma")
+    assert teams_match("Clermont", "Clermont Foot")
+    assert teams_match("Red Star", "Red Star FC 93")
