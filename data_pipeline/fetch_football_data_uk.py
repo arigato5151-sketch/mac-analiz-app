@@ -45,6 +45,8 @@ METRIC_COLUMNS = {
 SOURCE_NAME = "football-data.co.uk"
 BASE_URL = "https://www.football-data.co.uk/mmz4281/{season}/{league}.csv"
 FOOTBALL_DATA_TEAM_ALIASES: dict[str, tuple[str, ...]] = {
+    "hull city": ("hull",),
+    "stoke city": ("stoke",),
     "manchester united": ("man utd", "man united"),
     "manchester city": ("man city",),
     "nottingham forest": ("nott'm forest", "nottm forest"),
@@ -61,6 +63,36 @@ FOOTBALL_DATA_TEAM_ALIASES: dict[str, tuple[str, ...]] = {
     "borussia monchengladbach": ("gladbach", "m gladbach"),
     "atletico madrid": ("ath madrid", "atletico de madrid"),
     "paris saint germain": ("psg", "paris sg"),
+    "stade brestois 29": ("brest",),
+    "eintracht frankfurt": ("ein frankfurt",),
+    "aek athens fc": ("aek",),
+    "lr vicenza virtus": ("vicenza", "vicenza virtus"),
+    "nec nijmegen": ("nijmegen",),
+    "fortuna sittard": ("for sittard", "sittard"),
+    "ado den haag": ("den haag",),
+    "sporting cp": ("sp lisbon", "sporting lisbon"),
+    "vitoria guimaraes": ("guimaraes",),
+    "dundee united": ("dundee utd",),
+    "espanyol": ("espanol", "rcd espanyol"),
+    "deportivo la coruna": ("la coruna",),
+    "real sociedad": ("sociedad",),
+    "real betis": ("betis",),
+    "celta vigo": ("celta",),
+    "sporting gijon": ("sp gijon",),
+    "real sociedad ii": ("sociedad b", "real sociedad b"),
+    "fc andorra": ("andorra",),
+    "ad ceuta fc": ("ceuta",),
+    "kaa gent": ("gent",),
+    "kv mechelen": ("mechelen",),
+    "union saint gilloise": ("st gilloise", "royale union saint gilloise"),
+    "o h leuven": ("oud heverlee leuven",),
+    "sk beveren": ("beveren",),
+    "standard liege": ("standard", "standard de liege"),
+    "zulte waregem": ("waregem", "sv zulte waregem"),
+    "royal antwerp": ("antwerp",),
+    "amed sportif faaliyetler": ("amedspor",),
+    "goztepe": ("goztep",),
+    "istanbul basaksehir": ("buyuksehyr", "istanbul buyuksehir belediyespor"),
 }
 
 
@@ -123,6 +155,10 @@ def parse_csv(text: str, league_id: int) -> list[CsvFixture]:
         away_team = (row.get("AwayTeam") or "").strip()
         if not home_team or not away_team:
             continue
+        home_score = _integer(row.get("FTHG"))
+        away_score = _integer(row.get("FTAG"))
+        if home_score is None or away_score is None:
+            continue
         metrics = {
             column: value
             for csv_column, column in METRIC_COLUMNS.items()
@@ -133,8 +169,8 @@ def parse_csv(text: str, league_id: int) -> list[CsvFixture]:
             match_date=match_date,
             home_team=home_team,
             away_team=away_team,
-            home_score=_integer(row.get("FTHG")),
-            away_score=_integer(row.get("FTAG")),
+            home_score=home_score,
+            away_score=away_score,
             metrics=metrics,
         ))
     return fixtures

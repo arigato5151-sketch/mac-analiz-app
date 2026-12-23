@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from data_pipeline.fetch_football_data_uk import import_fixtures, parse_csv
+from data_pipeline.fetch_football_data_uk import teams_match
 
 
 class FakeDb:
@@ -105,3 +106,15 @@ def test_full_year_csv_dates_are_supported() -> None:
         "2026-09-12,Arsenal,Chelsea,2,1,14\n", 39
     )
     assert fixtures[0].match_date.isoformat() == "2026-09-12"
+
+
+def test_unplayed_rows_are_excluded_and_feed_aliases_are_exact() -> None:
+    fixtures = parse_csv(
+        "Date,HomeTeam,AwayTeam,FTHG,FTAG,HS\n"
+        "12/09/26,Hull,Man United,,,\n"
+        "13/09/26,Hull,Man United,2,1,14\n", 39
+    )
+    assert len(fixtures) == 1
+    assert teams_match("Hull", "Hull City")
+    assert teams_match("Man United", "Manchester United")
+    assert not teams_match("Man United", "Manchester City")
