@@ -34,8 +34,8 @@ MAX_STALE_ACTIVE_RECONCILIATIONS = 4
 # while allowing the last week's late-arriving fixture stats to be revisited.
 MAX_EXPECTED_METRIC_REQUESTS_PER_RUN = 50
 EXPECTED_METRICS_RECHECK_HOURS = 12
-API_REQUEST_DAILY_RESERVE = 200
-API_REQUEST_INTERVAL_SECONDS = 0.26
+API_REQUEST_DAILY_RESERVE = 20  # Ücretsiz paket: günde 100 istek.
+API_REQUEST_INTERVAL_SECONDS = 6.5  # Ücretsiz paket: dakikada 10 istek.
 
 
 def _statistic_key(value: object) -> str:
