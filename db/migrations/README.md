@@ -26,6 +26,8 @@ Migration `044_match_shot_possession_history.sql` adds nullable API-Football tot
 
 Migration `046_expected_metrics_sources.sql` adds per-side source labels for xG and xA and labels existing populated values as `api-football`. New API-Football backfills tag values when they fill a previously empty metric. This lets a future secondary-provider import fill only gaps while retaining the origin of every value.
 
+Migration `058_football_data_stat_sources.sql` adds per-field source labels for halftime scores, corners, shots, and shots on target. Existing populated values are labelled `api-football`; the daily Football-Data.co.uk importer writes only NULL metrics and records `football-data.co.uk` for each filled field. Validate and register this migration using the normal numbered migration process; do not run it against production from the importer.
+
 Migration `047_latest_iddaa_quote_rpc.sql` adds read-only, invoker-security RPCs that return at most one newest IdDaa quote per requested match. The match screen uses the full latest quote; the daily freshness report reads only match IDs and capture times. Both functions are executable by `anon` and `service_role`, and do not expose rows beyond the existing public read policy on `odds_quote_history`.
 
 Migration `048_evaluated_prediction_filter_options.sql` exposes a compact read-only RPC for performance-screen date, model, and league options. The screen applies selected date/model/league filters to `evaluated_prediction_results` in PostgREST instead of downloading and filtering the full view in Python. The RPC uses invoker security and is executable by `anon` and `service_role`.

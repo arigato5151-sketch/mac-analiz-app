@@ -92,7 +92,7 @@ def backfill_match_statistics(
             if value is not None and row.get(key) is None
         }
         for key in tuple(values):
-            if key.endswith(("_xg", "_xa")):
+            if key.endswith(("_xg", "_xa", "_corners", "_shots", "_shots_on_target")):
                 values[f"{key}_source"] = "api-football"
         values["expected_metrics_checked_at"] = datetime.now(timezone.utc).isoformat()
         db.update("matches", values, filters={"id": f"eq.{fixture_id}"})

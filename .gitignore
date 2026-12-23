@@ -15,3 +15,7 @@ auto_loop.ps1
 venv/
 dist/
 build/
+
+# reverse-api-engineer: trafik kayıtları çerez ve oturum anahtarı içerebilir
+*.har
+.reverse-api/

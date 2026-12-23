@@ -34,8 +34,8 @@ MAX_STALE_ACTIVE_RECONCILIATIONS = 4
 # while allowing the last week's late-arriving fixture stats to be revisited.
 MAX_EXPECTED_METRIC_REQUESTS_PER_RUN = 50
 EXPECTED_METRICS_RECHECK_HOURS = 12
-API_REQUEST_DAILY_RESERVE = 200
-API_REQUEST_INTERVAL_SECONDS = 0.26
+API_REQUEST_DAILY_RESERVE = 20  # Ücretsiz paket: günde 100 istek.
+API_REQUEST_INTERVAL_SECONDS = 6.5  # Ücretsiz paket: dakikada 10 istek.
 
 
 def _statistic_key(value: object) -> str:
@@ -78,7 +78,10 @@ def sync_results(
         chunk = fixture_ids[offset : offset + 100]
         existing_rows = db.select_all(
             "matches",
-            columns="id,league_id,home_team_id,away_team_id,match_date",
+            columns=(
+                "id,league_id,home_team_id,away_team_id,match_date,"
+                "home_halftime_score,away_halftime_score"
+            ),
             filters={"id": f"in.({','.join(map(str, chunk))})"},
         )
         existing_by_id.update({int(row["id"]): row for row in existing_rows})
@@ -99,7 +102,10 @@ def sync_results(
         margin = timedelta(hours=6)
         candidates = db.select_all(
             "matches",
-            columns="id,league_id,home_team_id,away_team_id,match_date",
+            columns=(
+                "id,league_id,home_team_id,away_team_id,match_date,"
+                "home_halftime_score,away_halftime_score"
+            ),
             filters={
                 "league_id": f"in.({','.join(map(str, league_ids))})",
                 "and": (
@@ -130,6 +136,9 @@ def sync_results(
                 order="id.asc",
             )
         } if candidate_team_ids else {}
+        stored_by_id = {
+            int(row["id"]): row for row in (*existing_by_id.values(), *candidates)
+        }
 
         def same_team(api_name: str, stored_name: str) -> bool:
             api_normalized = normalize_team(api_name)
@@ -201,14 +210,18 @@ def sync_results(
                 assigned_ids.add(mapped_id)
                 mapped_ids[api_fixture_id] = mapped_id
 
-            values = {
-                "status": "finished",
-                "home_score": fixture["home_score"],
-                "away_score": fixture["away_score"],
-                "home_halftime_score": fixture["home_halftime_score"],
-                "away_halftime_score": fixture["away_halftime_score"],
-            }
             for target_id in target_ids:
+                values: dict[str, Any] = {
+                    "status": "finished",
+                    "home_score": fixture["home_score"],
+                    "away_score": fixture["away_score"],
+                }
+                stored = stored_by_id.get(target_id, {})
+                for column in ("home_halftime_score", "away_halftime_score"):
+                    provider_value = fixture[column]
+                    if provider_value is not None and stored.get(column) is None:
+                        values[column] = provider_value
+                        values[f"{column}_source"] = "api-football"
                 update_by_id[target_id] = {"id": target_id} | values
     updates = list(update_by_id.values())
     if mapped_ids:
@@ -566,7 +579,7 @@ def sync_recent_expected_metrics(
             if value is not None and match.get(column) is None
         }
         for column in tuple(values):
-            if column.endswith(("_xg", "_xa")):
+            if column.endswith(("_xg", "_xa", "_corners", "_shots", "_shots_on_target")):
                 values[f"{column}_source"] = "api-football"
         values["expected_metrics_checked_at"] = datetime.now(
             ZoneInfo("UTC")

@@ -55,5 +55,6 @@
   "054_ai_coupon_model_selection_rpc": "0b6e11b247538368574bf282ccca33cde495e52e101f7f5df4a3fe5c7fc9191d",
   "055_ai_coupon_two_variants": "6416f82b75dd44e1643aebc0c3b60dd8e73ed404658613b517e8e67a74d976fa",
   "056_ai_coupon_authorization_security": "9aed7f806c681cfa88ccfc0b62207f7ebda4963c1aea4285a24a88549f11e087",
-  "057_turkish_coupon_market_normalization": "711cc6248ffc8f8d763ed0ef865bb7bb896d1819ee9bbad79d32462bd33aa5bc"
+  "057_turkish_coupon_market_normalization": "711cc6248ffc8f8d763ed0ef865bb7bb896d1819ee9bbad79d32462bd33aa5bc",
+  "058_football_data_stat_sources": "a970b01f7ef180112e09bc59b47ec6a96e37c492a2d5ab9335006730af2d034c"
 }
