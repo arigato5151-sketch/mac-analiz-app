@@ -9,9 +9,11 @@ class FakeDb:
     def __init__(self, matches: list[dict[str, Any]]) -> None:
         self.matches = matches
         self.updates: list[tuple[int, dict[str, Any]]] = []
+        self.match_columns = ""
 
-    def select_all(self, table: str, **_: Any) -> list[dict[str, Any]]:
+    def select_all(self, table: str, **kwargs: Any) -> list[dict[str, Any]]:
         if table == "matches":
+            self.match_columns = str(kwargs.get("columns", ""))
             return [dict(match) for match in self.matches]
         if table == "teams":
             ids = {team_id for row in self.matches for team_id in (row["home_team_id"], row["away_team_id"])}
@@ -94,3 +96,12 @@ def test_missing_columns_and_blank_cells_are_ignored() -> None:
     report = import_fixtures(db, {39: fixtures}, dry_run=True)
     assert not db.updates
     assert report["leagues"]["E0"]["matched"] == 1
+    assert "home_shots_source" not in db.match_columns
+
+
+def test_full_year_csv_dates_are_supported() -> None:
+    fixtures = parse_csv(
+        "Date,HomeTeam,AwayTeam,FTHG,FTAG,HS\n"
+        "2026-09-12,Arsenal,Chelsea,2,1,14\n", 39
+    )
+    assert fixtures[0].match_date.isoformat() == "2026-09-12"

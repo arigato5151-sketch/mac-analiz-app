@@ -109,9 +109,15 @@ def _integer(value: object) -> int | None:
 def parse_csv(text: str, league_id: int) -> list[CsvFixture]:
     fixtures: list[CsvFixture] = []
     for row in csv.DictReader(io.StringIO(text)):
-        try:
-            match_date = datetime.strptime(row.get("Date", "").strip(), "%d/%m/%y").date()
-        except (ValueError, AttributeError):
+        raw_date = (row.get("Date") or "").strip()
+        match_date = None
+        for fmt in ("%d/%m/%y", "%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                match_date = datetime.strptime(raw_date, fmt).date()
+                break
+            except ValueError:
+                continue
+        if match_date is None:
             continue
         home_team = (row.get("HomeTeam") or "").strip()
         away_team = (row.get("AwayTeam") or "").strip()
@@ -193,13 +199,15 @@ def import_fixtures(
     dry_run: bool = False,
 ) -> dict[str, Any]:
     league_ids = sorted(fixtures_by_league)
+    columns = [
+        "id", "league_id", "home_team_id", "away_team_id", "match_date", "status",
+        "home_score", "away_score", *METRIC_COLUMNS.values(),
+    ]
+    if not dry_run:
+        columns.extend(f"{column}_source" for column in METRIC_COLUMNS.values())
     matches = db.select_all(
         "matches",
-        columns=(
-            "id,league_id,home_team_id,away_team_id,match_date,status,home_score,away_score,"
-            + ",".join(METRIC_COLUMNS.values())
-            + "," + ",".join(f"{column}_source" for column in METRIC_COLUMNS.values())
-        ),
+        columns=",".join(columns),
         filters={
             "status": "eq.finished",
             "league_id": f"in.({','.join(map(str, league_ids))})",
@@ -285,6 +293,12 @@ def run_import(db: SupabaseRestClient, *, dry_run: bool = False) -> dict[str, An
             text = fetch_csv(session, league_id, season)
             fixtures_by_league[league_id] = parse_csv(text, league_id)
             print(f"CSV {LEAGUE_CODES[league_id]} season={season}: {len(fixtures_by_league[league_id])} rows")
+            if text.strip() and not fixtures_by_league[league_id]:
+                first_lines = text.splitlines()[:2]
+                print(
+                    f"CSV_PARSE_EMPTY league={LEAGUE_CODES[league_id]} "
+                    f"chars={len(text)} preview={str(first_lines)[:180]}"
+                )
         except (requests.RequestException, KeyError, ValueError) as error:
             failures[LEAGUE_CODES[league_id]] = f"{type(error).__name__}: {error}"
             print(f"CSV_FETCH_FAILED league={LEAGUE_CODES[league_id]} error={type(error).__name__}")
