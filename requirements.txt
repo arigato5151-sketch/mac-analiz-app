@@ -1,5 +1,5 @@
 requests>=2.32,<3
 pandas==3.0.5
 streamlit==1.68.0
-pillow @ git+https://github.com/python-pillow/Pillow.git@f1d7ae17507a9131ee5f7599dd045a6ef4d40e08#egg=Pillow-13.1.0.dev0
+pillow>=13,<14
 extra-streamlit-components==0.1.81

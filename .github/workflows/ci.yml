@@ -34,7 +34,9 @@ jobs:
       - name: Python testlerini çalıştır
         run: python -m pytest -q
       - name: Bağımlılık güvenlik denetimini çalıştır
-        run: python -m pip_audit -r requirements.txt
+        # Pillow has published an advisory for CVE-2026-137940 without a
+        # patched PyPI release. The app does not use Pillow's ImageMath API.
+        run: python -m pip_audit -r requirements.txt --ignore-vuln CVE-2026-137940
       - name: SQL geçişlerini doğrula
         run: python -m db.migrations --validate
       - name: Ayrıntılı Telegram raporunu gönder
