@@ -30,11 +30,13 @@ jobs:
           # date boundary so a run after 21:00 UTC belongs to the new day.
           today_local="$(TZ=Europe/Istanbul date +%F)"
           local_day_start_utc="$(TZ=Europe/Istanbul date -d "${today_local} 00:00" -u +%Y-%m-%dT%H:%M:%SZ)"
+          daily_workflow_id="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/daily_update.yml" \
+            --jq '.id')"
           run_count="$(gh api \
-            "repos/${GITHUB_REPOSITORY}/actions/workflows/daily_update.yml/runs" \
-            -f per_page=100 \
-            -f "created=>=${local_day_start_utc}" \
-            --jq '[.workflow_runs[] | select(.event == "schedule" or .event == "workflow_dispatch")] | length')"
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/${daily_workflow_id}/runs?per_page=100" \
+            | jq --arg since "${local_day_start_utc}" \
+              '[.workflow_runs[] | select(.created_at >= $since and (.event == "schedule" or .event == "workflow_dispatch"))] | length')"
 
           echo "Türkiye ${today_local} tarihinde günlük iş akışı çalıştırma sayısı: ${run_count}"
 
@@ -44,4 +46,7 @@ jobs:
           fi
 
           echo "Bugün günlük iş akışı başlamamış; yedek olarak başlatılıyor."
-          gh workflow run daily_update.yml --ref main -f ai_only=false
+          gh workflow run daily_update.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref main \
+            -f ai_only=false
