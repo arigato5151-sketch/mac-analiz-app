@@ -17,7 +17,7 @@ from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from config.leagues import LEAGUES_BY_ID
-from config.settings import get_settings
+from config.settings import get_supabase_admin_settings
 from data_pipeline.fetch_iddaa_odds import TEAM_ALIASES, normalize_team
 from db.db_client import SupabaseRestClient
 
@@ -300,7 +300,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="print matches and fields without writing")
     args = parser.parse_args()
-    settings = get_settings()
+    settings = get_supabase_admin_settings()
     result = run_import(
         SupabaseRestClient(settings.supabase_url, settings.supabase_service_role_key),
         dry_run=args.dry_run,
