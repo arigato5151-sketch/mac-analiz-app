@@ -208,6 +208,9 @@ def sync_results(
                 "home_halftime_score": fixture["home_halftime_score"],
                 "away_halftime_score": fixture["away_halftime_score"],
             }
+            for column in ("home_halftime_score", "away_halftime_score"):
+                if values[column] is not None:
+                    values[f"{column}_source"] = "api-football"
             for target_id in target_ids:
                 update_by_id[target_id] = {"id": target_id} | values
     updates = list(update_by_id.values())
@@ -566,7 +569,7 @@ def sync_recent_expected_metrics(
             if value is not None and match.get(column) is None
         }
         for column in tuple(values):
-            if column.endswith(("_xg", "_xa")):
+            if column.endswith(("_xg", "_xa", "_corners", "_shots", "_shots_on_target")):
                 values[f"{column}_source"] = "api-football"
         values["expected_metrics_checked_at"] = datetime.now(
             ZoneInfo("UTC")

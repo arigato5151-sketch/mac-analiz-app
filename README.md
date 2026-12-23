@@ -85,6 +85,12 @@ korunur, eksik AI yorumları Actions çalışma günlüğünde raporlanır.
 
 - API-Football fikstürleri, tamamlanan maç sonuçlarını ve desteklenen maç
   istatistiklerini sağlar.
+- Günlük sonuç eşitlemesinden sonra Football-Data.co.uk CSV'leri yalnızca
+  eşleşen tamamlanmış maçlardaki boş ilk yarı skoru, şut, isabetli şut ve korner
+  alanlarını tamamlar. Lig/tarih/takım ve tam skor doğrulanmadan veri yazılmaz;
+  her alan kendi kaynak etiketiyle izlenir. Eşleşmeyen ve belirsiz satırlar
+  günlüklerde raporlanır. Güvenli önizleme için
+  `python -m data_pipeline.fetch_football_data_uk --dry-run` çalıştırılabilir.
 - Bütün yerel kupa fikstürleri API-Football'dan önümüzdeki yedi gün için alınır;
   IdDaa bülteni desteklediği maçları ve oranları bu fikstürlerle eşleştirir.
 - IdDaa oranları yalnızca IdDaa futbol kataloğunda doğrulanan kupa maçlarında
