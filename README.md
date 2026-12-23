@@ -144,3 +144,28 @@ Supabase Auth e-posta doğrulama bağlantısının uygulamanın doğru adresine
 dönmesi için Supabase Dashboard → Authentication → URL Configuration
 bölümünde Site URL ve Redirect URLs değerlerini yerel geliştirme adresine
 (`http://localhost:8501`) ve kullanılıyorsa dağıtım adresine göre ayarlayın.
+
+## Geliştirici aracı: Reverse API Engineer
+
+[Reverse API Engineer](https://github.com/kalil0321/reverse-api-engineer), bir web
+sitesinin ağ trafiğinden API istemcisi üretir. Yalnızca geliştirme sırasında
+kullanılır; uygulamanın ve GitHub Actions işlerinin bağımlılığı değildir. Bu
+yüzden `requirements.txt` dosyasına eklenmez, ayrı bir ortama kurulur:
+
+```powershell
+uv tool install "reverse-api-engineer[manual]==0.19.0"
+uvx --from "playwright>=1.64.1" playwright install chromium
+reverse-api-engineer
+```
+
+Açılan ekranda `Shift+Tab` ile `manual` modu seçin ve ne çekmek istediğinizi
+yazın. Varsayılan arka uç Claude'dur ve Claude hesabı veya API anahtarı ister.
+
+Kurallar:
+
+- HAR kayıtlarını ve `.env` dosyalarını depoya eklemeyin.
+- Kayıt sırasında kişisel hesabınızla oturum açmayın; trafik modele gönderilir.
+- Üretilen kodu incelemeden `data_pipeline/` altına taşımayın. İstekler
+  `data_pipeline/api_client.py` gibi zaman aşımı, yeniden deneme ve hata
+  yönetimi kullanmalıdır.
+- Hedef sitenin kullanım koşullarının otomatik erişime izin verdiğini kontrol edin.
