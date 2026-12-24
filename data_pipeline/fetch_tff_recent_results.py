@@ -39,7 +39,7 @@ LINK_RE = re.compile(
 )
 TAG_RE = re.compile(r"<[^>]+>")
 SCORE_RE = re.compile(r"^\s*(\d{1,2})\s*-\s*(\d{1,2})\s*$")
-MATCH_DATE_RE = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\s*-\s*(\d{1,2}:\d{2})\b")
+MATCH_DATE_RE = re.compile(r"\b(\d{1,2}[./]\d{1,2}[./]\d{4})\s*-\s*(\d{1,2}:\d{2})\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,19 +131,19 @@ def _request(session: requests.Session, url: str) -> bytes:
 
 
 def _match_datetime(session: requests.Session, tff_id: int) -> datetime:
-    url = f"https://www.tff.org/Default.aspx?pageId=29&macId={tff_id}"
-    page = _request(session, url).decode("cp1254", errors="replace")
-    match = MATCH_DATE_RE.search(_plain_text(page))
-    if match is None:
-        # TFF places the date in an inline script on some match pages; also
-        # search the raw text when markup split the date and time labels.
-        match = MATCH_DATE_RE.search(page)
-    if match is None:
-        raise RuntimeError(f"TFF match {tff_id} has no published kickoff date")
-    kickoff = datetime.strptime(
-        f"{match.group(1)} {match.group(2)}", "%d.%m.%Y %H:%M"
-    )
-    return kickoff.replace(tzinfo=ISTANBUL)
+    for page_id in (528, 29):
+        url = f"https://www.tff.org/Default.aspx?pageID={page_id}&macId={tff_id}"
+        page = _request(session, url).decode("cp1254", errors="replace")
+        match = MATCH_DATE_RE.search(_plain_text(page)) or MATCH_DATE_RE.search(page)
+        if match is None:
+            continue
+        date_text = match.group(1)
+        date_format = "%d.%m.%Y" if "." in date_text else "%m/%d/%Y"
+        kickoff = datetime.strptime(
+            f"{date_text} {match.group(2)}", f"{date_format} %H:%M"
+        )
+        return kickoff.replace(tzinfo=ISTANBUL)
+    raise RuntimeError(f"TFF match {tff_id} has no published kickoff date")
 
 
 def _team_id(
@@ -199,6 +199,7 @@ def sync_tff_recent_results(
     *,
     session: requests.Session | None = None,
     dry_run: bool = False,
+    refresh_dates: bool = False,
 ) -> dict[str, Any]:
     http = session or requests.Session()
     http.headers.update({"Accept": "text/html", "User-Agent": "mac-analiz-app/1.0"})
@@ -232,7 +233,11 @@ def sync_tff_recent_results(
         for match_id, row in existing_tff_rows.items()
         if row.get("match_date")
     }
-    new_matches = [match for match in matches if match.match_id not in kickoff_by_id]
+    new_matches = [
+        match
+        for match in matches
+        if refresh_dates or match.match_id not in kickoff_by_id
+    ]
     with ThreadPoolExecutor(max_workers=6) as pool:
         future_ids = {
             pool.submit(_match_datetime, http, match.tff_id): match.match_id
@@ -360,6 +365,7 @@ def sync_tff_recent_results(
             update = {
                 "home_team_id": home_id,
                 "away_team_id": away_id,
+                "match_date": kickoff.isoformat(),
                 "status": "finished",
                 "home_score": match.home_score,
                 "away_score": match.away_score,
@@ -410,10 +416,18 @@ def sync_tff_recent_results(
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--refresh-dates", action="store_true")
     args = parser.parse_args()
     settings = get_settings()
     db = SupabaseRestClient(settings.supabase_url, settings.supabase_service_role_key)
-    print(json.dumps(sync_tff_recent_results(db, dry_run=args.dry_run), ensure_ascii=False))
+    print(
+        json.dumps(
+            sync_tff_recent_results(
+                db, dry_run=args.dry_run, refresh_dates=args.refresh_dates
+            ),
+            ensure_ascii=False,
+        )
+    )
 
 
 if __name__ == "__main__":
