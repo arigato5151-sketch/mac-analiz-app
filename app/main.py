@@ -652,11 +652,11 @@ def render_recent_form(
     """Show recent form and match logs for both teams without implying a forecast."""
     kickoff = row["kickoff"]
     home_id, away_id = row["home_team_id"], row["away_team_id"]
-    home_recent = team_recent_matches(history, home_id, kickoff, row["league_id"])
-    away_recent = team_recent_matches(history, away_id, kickoff, row["league_id"])
+    home_recent = team_recent_matches(history, home_id, kickoff)
+    away_recent = team_recent_matches(history, away_id, kickoff)
     home_stats, away_stats = summarize_team_form(home_recent, home_id), summarize_team_form(away_recent, away_id)
     st.markdown("#### Maç öncesi form · son 5 tamamlanmış maç")
-    st.caption("Özet yalnızca başlama saatinden önce tamamlanmış maçları kullanır. Bu bölüm geçmiş performansı gösterir, tahmin değildir.")
+    st.caption("Son 5, uygulama verisinde bulunan tüm lig ve kupa maçlarından seçilir; başlama saatinden önce tamamlanan kayıtlar kullanılır. Takip edilmeyen ligler dahil değildir.")
     home_col, away_col = st.columns(2)
     for col, name, stats, recent, team_id in (
         (home_col, row["home_name"], home_stats, home_recent, home_id),
@@ -758,8 +758,8 @@ def render_tactical_match_readout(
         return
 
     home_id, away_id = row["home_team_id"], row["away_team_id"]
-    home_recent = team_recent_matches(history, home_id, row["kickoff"], row["league_id"])
-    away_recent = team_recent_matches(history, away_id, row["kickoff"], row["league_id"])
+    home_recent = team_recent_matches(history, home_id, row["kickoff"])
+    away_recent = team_recent_matches(history, away_id, row["kickoff"])
     home_form = summarize_team_form(home_recent, home_id)
     away_form = summarize_team_form(away_recent, away_id)
     home_xg, away_xg = forecast["expected_home"], forecast["expected_away"]
@@ -1106,6 +1106,26 @@ def render_analysis(
                 except Exception as exc:
                     st.warning(f"Geçmiş maçlar yüklenemedi; model tahmini ve form analizi gösterilemiyor: {exc}")
                 st.caption("Bu maçın gece analiz önbelleği yok; geçmiş ve tahmin şimdi hazırlanıyor.")
+            form_history = history.copy()
+            try:
+                all_team_history = load_recent_team_matches(
+                    None,
+                    (int(row["home_team_id"]), int(row["away_team_id"])),
+                    row["kickoff"].isoformat(),
+                )
+                if all_team_history:
+                    all_history_frame = pd.DataFrame(all_team_history)
+                    all_history_frame["match_date"] = pd.to_datetime(
+                        all_history_frame["match_date"], utc=True, errors="coerce"
+                    )
+                    form_history = pd.concat(
+                        [form_history, all_history_frame], ignore_index=True
+                    ).drop_duplicates(subset=["id"], keep="first")
+                    for column in ("id", "league_id", "home_team_id", "away_team_id", "home_score", "away_score"):
+                        if column in form_history:
+                            form_history[column] = pd.to_numeric(form_history[column], errors="coerce")
+            except Exception as exc:
+                st.caption(f"Tüm liglerdeki son maçlar alınamadı; mevcut analiz geçmişi gösteriliyor: {exc}")
             try:
                 prior_matches = load_previous_team_match_history(
                     (int(row["home_team_id"]), int(row["away_team_id"])),
@@ -1150,7 +1170,7 @@ def render_analysis(
             st.divider()
             render_tactical_match_readout(
                 row,
-                history,
+                form_history,
                 model_forecast,
                 precomputed_risks=(
                     (cached_analysis or {}).get("ai_risk_selections")
@@ -1171,7 +1191,7 @@ def render_analysis(
                     precomputed_halves=(cached_analysis or {}).get("halves"),
                 )
             st.divider()
-            render_recent_form(row, history, team_names)
+            render_recent_form(row, form_history, team_names)
             st.divider()
 
 

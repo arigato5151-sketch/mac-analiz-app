@@ -125,19 +125,28 @@ def _log_calculation_duration(function: Callable[P, R]) -> Callable[P, R]:
     return wrapped
 
 
-def team_recent_matches(history: pd.DataFrame, team_id: Any, before: pd.Timestamp, league_id: Any, limit: int = 5) -> pd.DataFrame:
+def team_recent_matches(
+    history: pd.DataFrame,
+    team_id: Any,
+    before: pd.Timestamp,
+    league_id: Any | None = None,
+    limit: int = 5,
+) -> pd.DataFrame:
     """Return a team's latest finished matches strictly before kickoff."""
     if history.empty or pd.isna(before):
         return pd.DataFrame()
     team = pd.to_numeric(pd.Series([team_id]), errors="coerce").iloc[0]
-    league = pd.to_numeric(pd.Series([league_id]), errors="coerce").iloc[0]
-    if pd.isna(team) or pd.isna(league):
+    if pd.isna(team):
         return pd.DataFrame()
     prior = history[
         (history["match_date"] < before)
-        & (history["league_id"] == int(league))
         & ((history["home_team_id"] == int(team)) | (history["away_team_id"] == int(team)))
     ].copy()
+    if league_id is not None:
+        league = pd.to_numeric(pd.Series([league_id]), errors="coerce").iloc[0]
+        if pd.isna(league):
+            return pd.DataFrame()
+        prior = prior[prior["league_id"] == int(league)]
     return prior.sort_values(["match_date", "id"], ascending=False).head(limit)
 
 def summarize_team_form(recent: pd.DataFrame, team_id: Any) -> dict[str, Any]:

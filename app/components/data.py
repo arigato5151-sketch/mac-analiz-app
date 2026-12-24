@@ -481,31 +481,33 @@ def load_completed_match_history(
 
 @st.cache_data(ttl=900, show_spinner=False)
 def load_recent_team_matches(
-    league_id: int, team_ids: tuple[int, ...], before: str, *, limit: int = 5
+    league_id: int | None, team_ids: tuple[int, ...], before: str, *, limit: int = 5
 ) -> list[dict[str, Any]]:
-    """Read only each requested team's latest completed league matches."""
+    """Read each requested team's latest completed matches, optionally by league."""
     before_utc = pd.to_datetime(before, utc=True, errors="coerce")
     if pd.isna(before_utc):
         return []
     before_filter = before_utc.isoformat()
     columns = (
-        "id,home_team_id,away_team_id,match_date,home_score,away_score,home_xg,away_xg,"
+        "id,league_id,home_team_id,away_team_id,match_date,home_score,away_score,home_xg,away_xg,"
         "home_shots,away_shots,home_shots_on_target,away_shots_on_target,home_possession,away_possession,"
         "expected_metrics_checked_at"
     )
     team_matches: dict[int, dict[int, dict[str, Any]]] = {}
     for team_id in sorted({int(value) for value in team_ids}):
+        filters = {
+            "status": "eq.finished",
+            "home_score": "not.is.null",
+            "away_score": "not.is.null",
+            "match_date": f"lt.{before_filter}",
+            "or": f"(home_team_id.eq.{team_id},away_team_id.eq.{team_id})",
+        }
+        if league_id is not None:
+            filters["league_id"] = f"eq.{int(league_id)}"
         rows = get_db().select(
             "matches",
             columns=columns,
-            filters={
-                "status": "eq.finished",
-                "home_score": "not.is.null",
-                "away_score": "not.is.null",
-                "league_id": f"eq.{int(league_id)}",
-                "match_date": f"lt.{before_filter}",
-                "or": f"(home_team_id.eq.{team_id},away_team_id.eq.{team_id})",
-            },
+            filters=filters,
             limit=limit,
             order="match_date.desc,id.desc",
         )
