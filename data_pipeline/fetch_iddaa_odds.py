@@ -346,22 +346,27 @@ def contextual_team_name_match(provider_name: str, fixture_name: str) -> bool:
 def _collapse_exact_duplicate_fixtures(
     candidates: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Collapse duplicate rows only when league, teams, and UTC kickoff match."""
+    """Collapse source duplicates when league, equivalent teams, and kickoff match."""
     if len(candidates) < 2:
         return candidates
 
-    identities = {
-        (
-            int(row["league_id"]),
-            int(row["home_team_id"]),
-            int(row["away_team_id"]),
-            datetime.fromisoformat(
-                str(row["match_date"]).replace("Z", "+00:00")
-            ).astimezone(timezone.utc),
+    canonical = candidates[0]
+    kickoff = datetime.fromisoformat(
+        str(canonical["match_date"]).replace("Z", "+00:00")
+    ).astimezone(timezone.utc)
+    if not all(
+        int(row["league_id"]) == int(canonical["league_id"])
+        and datetime.fromisoformat(
+            str(row["match_date"]).replace("Z", "+00:00")
+        ).astimezone(timezone.utc) == kickoff
+        and team_names_match(
+            str(row.get("_home_name", "")), str(canonical.get("_home_name", ""))
+        )
+        and team_names_match(
+            str(row.get("_away_name", "")), str(canonical.get("_away_name", ""))
         )
         for row in candidates
-    }
-    if len(identities) != 1:
+    ):
         return candidates
 
     canonical = min(candidates, key=lambda row: int(row["id"]))

@@ -6,6 +6,7 @@ from data_pipeline.fetch_iddaa_odds import (
     TEAM_ALIASES,
     competition_league_ids,
     build_odds_diagnostics,
+    _collapse_exact_duplicate_fixtures,
     event_matches_fixture_order,
     normalize_team,
     team_names_match,
@@ -37,6 +38,29 @@ def test_exact_and_common_suffix_names_match() -> None:
 def test_turkish_cup_iddaa_team_names_match_app_fixtures() -> None:
     assert team_names_match("Ankara Keçiörengücü", "Keçiörengücü")
     assert team_names_match("Sebat Spor Kulübü", "Sebat Gençlikspor")
+
+
+def test_equivalent_source_duplicate_fixtures_collapse_to_api_match() -> None:
+    candidates = [
+        {
+            "id": 1654407,
+            "league_id": 206,
+            "match_date": "2026-12-24T12:00:00+00:00",
+            "_home_name": "Keçiörengücü",
+            "_away_name": "Kocaelispor",
+        },
+        {
+            "id": 3452265,
+            "league_id": 206,
+            "match_date": "2026-12-24T12:00:00+00:00",
+            "_home_name": "Ankara Keçiörengücü",
+            "_away_name": "Kocaelispor",
+        },
+    ]
+
+    collapsed = _collapse_exact_duplicate_fixtures(candidates)
+
+    assert [row["id"] for row in collapsed] == [1654407]
 
 
 def test_odds_event_must_match_fixture_home_away_order() -> None:
