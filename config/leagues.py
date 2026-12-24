@@ -25,6 +25,8 @@ TRACKED_LEAGUES: tuple[LeagueConfig, ...] = (
     LeagueConfig(3, "UEFA Europa League", "World", 2026),
     LeagueConfig(848, "UEFA Europa Conference League", "World", 2026),
     LeagueConfig(203, "Süper Lig", "Turkey", 2026),
+    LeagueConfig(204, "1. Lig", "Turkey", 2026),
+    LeagueConfig(205, "2. Lig", "Turkey", 2026),
     LeagueConfig(94, "Primeira Liga", "Portugal", 2026),
     LeagueConfig(88, "Eredivisie", "Netherlands", 2026),
     LeagueConfig(144, "Jupiler Pro League", "Belgium", 2026),

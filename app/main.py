@@ -1106,26 +1106,27 @@ def render_analysis(
                 except Exception as exc:
                     st.warning(f"Geçmiş maçlar yüklenemedi; model tahmini ve form analizi gösterilemiyor: {exc}")
                 st.caption("Bu maçın gece analiz önbelleği yok; geçmiş ve tahmin şimdi hazırlanıyor.")
-            form_history = history.copy()
+            form_history = pd.DataFrame()
             try:
                 all_team_history = load_recent_team_matches(
                     None,
                     (int(row["home_team_id"]), int(row["away_team_id"])),
                     row["kickoff"].isoformat(),
+                    # Use a fresh cache key after the tracked-league history
+                    # was expanded; display helpers still select exactly five.
+                    limit=6,
                 )
                 if all_team_history:
-                    all_history_frame = pd.DataFrame(all_team_history)
-                    all_history_frame["match_date"] = pd.to_datetime(
-                        all_history_frame["match_date"], utc=True, errors="coerce"
+                    form_history = pd.DataFrame(all_team_history)
+                    form_history["match_date"] = pd.to_datetime(
+                        form_history["match_date"], utc=True, errors="coerce"
                     )
-                    form_history = pd.concat(
-                        [form_history, all_history_frame], ignore_index=True
-                    ).drop_duplicates(subset=["id"], keep="first")
                     for column in ("id", "league_id", "home_team_id", "away_team_id", "home_score", "away_score"):
                         if column in form_history:
                             form_history[column] = pd.to_numeric(form_history[column], errors="coerce")
             except Exception as exc:
-                st.caption(f"Tüm liglerdeki son maçlar alınamadı; mevcut analiz geçmişi gösteriliyor: {exc}")
+                form_history = history.copy()
+                st.caption(f"Tüm liglerdeki son maçlar alınamadı; analiz önbelleği kullanılıyor: {exc}")
             try:
                 prior_matches = load_previous_team_match_history(
                     (int(row["home_team_id"]), int(row["away_team_id"])),

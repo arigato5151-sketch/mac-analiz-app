@@ -85,6 +85,9 @@ korunur, eksik AI yorumları Actions çalışma günlüğünde raporlanır.
 
 - API-Football fikstürleri, tamamlanan maç sonuçlarını ve desteklenen maç
   istatistiklerini sağlar.
+- TFF'nin resmi fikstür sayfaları Türkiye 1. Lig ve 2. Lig'in son altı
+  haftasındaki tamamlanmış skorları getirir; sonraki günlük çalışmalarda eski
+  kayıtlar korunur. Bu liglerin maçları takım formuna dahil edilir.
 - Günlük sonuç eşitlemesinden sonra Football-Data.co.uk CSV'leri yalnızca
   eşleşen tamamlanmış maçlardaki boş ilk yarı skoru, şut, isabetli şut ve korner
   alanlarını tamamlar. Lig/tarih/takım ve tam skor doğrulanmadan veri yazılmaz;
