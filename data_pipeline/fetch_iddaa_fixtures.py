@@ -204,6 +204,7 @@ def sync_iddaa_fixtures(
     seen_ids: set[int] = set()
     seen_existing_ids: set[int] = set()
     new_fixture_ids: set[int] = set()
+    duplicate_team_identity_updates: dict[int, dict[str, int]] = {}
     for event, league_id in events:
         home_id = team_ids[normalize_team(str(event["hn"]))]
         away_id = team_ids[normalize_team(str(event["an"]))]
@@ -220,6 +221,28 @@ def sync_iddaa_fixtures(
         if target:
             match_id = int(target["id"])
             seen_existing_ids.add(match_id)
+            # Older bulletin rows can remain under their IdDaa event IDs when
+            # an API-backed fixture with canonical team IDs is selected as the
+            # primary match. Repair a matching legacy duplicate's team IDs so
+            # its form lookup uses the same history as the canonical fixture.
+            event_id = int(event["i"])
+            duplicate = matches_by_id.get(event_id)
+            if duplicate is not None and event_id != match_id:
+                duplicate_home = team_names.get(int(duplicate["home_team_id"]), "")
+                duplicate_away = team_names.get(int(duplicate["away_team_id"]), "")
+                duplicate_kickoff = datetime.fromisoformat(
+                    str(duplicate["match_date"]).replace("Z", "+00:00")
+                )
+                if (
+                    int(duplicate["league_id"]) == league_id
+                    and abs((duplicate_kickoff - kickoff).total_seconds()) <= 30 * 60
+                    and team_names_match(str(event["hn"]), duplicate_home)
+                    and team_names_match(str(event["an"]), duplicate_away)
+                ):
+                    duplicate_team_identity_updates[event_id] = {
+                        "home_team_id": home_id,
+                        "away_team_id": away_id,
+                    }
             # A finished result is historical data and must not be cleared by a
             # still-listed event; otherwise the bulletin controls fixture state.
             status = str(target.get("status") or "")
@@ -287,6 +310,12 @@ def sync_iddaa_fixtures(
     db.upsert("leagues", league_rows, on_conflict="id")
     db.upsert("teams", new_teams, on_conflict="id")
     db.upsert("matches", fixture_rows, on_conflict="id")
+    for match_id, team_ids_update in duplicate_team_identity_updates.items():
+        db.update(
+            "matches",
+            team_ids_update,
+            filters={"id": f"eq.{match_id}"},
+        )
 
     # The app should reflect the bulletin: a future fixture no longer listed
     # for a covered day is hidden until IdDaa publishes it again.
@@ -308,6 +337,7 @@ def sync_iddaa_fixtures(
         "source": "iddaa.com",
         "events_seen": len(events),
         "matches_upserted": len(fixture_rows),
+        "duplicate_team_identities_repaired": len(duplicate_team_identity_updates),
         "teams_added": len(new_teams),
         "stale_fixtures_hidden": len(hidden_ids),
         "covered_start": start_day.isoformat(),
