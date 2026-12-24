@@ -25,6 +25,7 @@ from db.db_client import SupabaseRestClient
 BASE_URL = "https://sportsbookv2.iddaa.com/sportsbook"
 ISTANBUL = ZoneInfo("Europe/Istanbul")
 LOG = logging.getLogger("iddaa_odds")
+MAX_UNMATCHED_SHARE = 0.5
 
 # IdDaa exposes the corresponding API-Football ID in `cref` for most leagues.
 IDDAA_COMPETITION_REFS: dict[int, int] = {
@@ -1165,22 +1166,21 @@ def main() -> None:
             )
             print({"date": match_day.isoformat(), "iddaa_odds": summary})
             write_github_summary(match_day, summary)
-            if summary["events_unmatched"]:
-                LOG.error(
+            unmatched = summary["events_unmatched"]
+            if unmatched:
+                total = summary["events_for_day"]
+                LOG.warning(
                     "IdDaa odds import completed with partial coverage: "
                     "%s of %s target events could not be matched; saved %s quotes",
-                    summary["events_unmatched"],
-                    summary["events_for_day"],
+                    unmatched,
+                    total,
                     summary["quotes_saved"],
                 )
-                if not args.allow_partial_retry:
-                    # Records have already been saved. Avoid accidental
-                    # duplicate history snapshots on routine scheduled runs.
+                # A few unmatched names must not block results and analysis.
+                # Fail only when most of the bulletin cannot be matched.
+                if unmatched > total * MAX_UNMATCHED_SHARE:
                     raise SystemExit(2)
-                LOG.warning(
-                    "Partial retry explicitly enabled; unmatched events may be retried"
-                )
-                return
+                print(f"::warning::IdDaa: {unmatched}/{total} maç eşleşmedi")
             return
         except Exception:
             LOG.exception("IdDaa odds import failed (attempt %s/%s)", attempt, args.retries)
