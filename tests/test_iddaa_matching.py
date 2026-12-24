@@ -34,6 +34,11 @@ def test_exact_and_common_suffix_names_match() -> None:
     assert team_names_match("Queens Park Rangers", "QPR") is True
 
 
+def test_turkish_cup_iddaa_team_names_match_app_fixtures() -> None:
+    assert team_names_match("Ankara Keçiörengücü", "Keçiörengücü")
+    assert team_names_match("Sebat Spor Kulübü", "Sebat Gençlikspor")
+
+
 def test_odds_event_must_match_fixture_home_away_order() -> None:
     assert event_matches_fixture_order("Arsenal", "Chelsea", "Arsenal", "Chelsea")
     assert not event_matches_fixture_order("Chelsea", "Arsenal", "Arsenal", "Chelsea")

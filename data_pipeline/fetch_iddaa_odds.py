@@ -271,6 +271,8 @@ TEAM_ALIASES: dict[str, tuple[str, ...]] = {
     "estudiantes de rio cuarto": ("estudiantes rio cuarto",),
     "central cordoba de santiago": ("c cordoba", "central cordoba"),
     "boulogne": ("us boulogne", "boulogne sur mer"),
+    "keciorengucu": ("ankara keciorengucu",),
+    "sebat genclikspor": ("sebat spor kulubu", "sebat spor"),
 }
 
 
