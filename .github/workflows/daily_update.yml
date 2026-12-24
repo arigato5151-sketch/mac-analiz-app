@@ -101,6 +101,7 @@ jobs:
         if: ${{ !cancelled() && inputs.ai_only != true }}
         continue-on-error: true
         env:
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python -m data_pipeline.fetch_tff_recent_results
