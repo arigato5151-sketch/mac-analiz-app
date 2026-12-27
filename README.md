@@ -128,9 +128,16 @@ Windows tarafındaki zamanlanmış görevler, hata takibi ve veri saklama ayrın
 
 Uygulamanın kenar çubuğunda e-posta/parola ile giriş veya hesap oluşturma
 alanı bulunur. E-posta doğrulaması Supabase projesinde açıksa, doğrulama
-bağlantısını açtıktan sonra giriş yapın. Oturum belirteçleri Streamlit'in
-sunucu tarafındaki oturumunda tutulur; parola kaydedilmez. Ortak maç ekranları
-giriş yapılmadan kullanılmaya devam eder.
+bağlantısını açtıktan sonra giriş yapın. Erişim belirteci yalnızca Streamlit'in sunucu
+oturumunda tutulur. Tarayıcıdaki 7 günlük çerez yenileme belirtecini ve
+kullanıcı kimliğini taşır (`Secure`, `SameSite=Strict`). Parola kaydedilmez.
+Ortak maç ekranları giriş yapılmadan kullanılabilir.
+
+Supabase Dashboard'da **Authentication → Sessions → Refresh Token Rotation**
+açık olmalıdır. Uygulama girişte ve başarılı yenilemede çerezi günceller.
+Başka bir sekmenin yenilediği çerezin üzerine eski bilgileri yazmaz.
+Geçici servis hatalarında çerez korunur ve 30 saniye sonra ilk etkileşimde
+yenileme tekrar denenir. Geçersiz oturumda yeniden giriş gerekir.
 
 Giriş yapan kullanıcılarla RLS kapsamlı PostgREST çağrısı gerektiğinde
 `app.components.data.get_authenticated_db()` kullanılmalıdır. Kullanıcı
