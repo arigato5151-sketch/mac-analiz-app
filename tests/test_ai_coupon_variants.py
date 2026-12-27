@@ -149,3 +149,27 @@ def test_fallback_preserves_mixed_picks_and_database_ids(monkeypatch):
 def test_stored_reason_uses_card_rounding_without_changing_other_statistics():
     text = "İç sahada %70 başarı ve %64.1 model olasılığına sahip tercih."
     assert ai_match_analysis.coupon_reason(text, 0.6418657) == text.replace("64.1", "64.2")
+
+
+def test_price_floor_applies_before_prompt_and_during_automatic_completion(monkeypatch):
+    matches = []
+    for mid in (1, 2):
+        options = [
+            candidate(f"{mid}-{idx}", mid, 0.55 + idx / 100, "medium") | {"iddaa_odds": price}
+            for idx, price in enumerate([None, 1.14, 1.21, float("nan"), 1.40, 1.63])
+        ]
+        matches.append({"match_id": mid, "markets": options})
+
+    def generate(context, **kwargs):
+        for match in context["matches"]:
+            options = match["available_ai_and_model_selections"]
+            assert [item["iddaa_odds"] for item in options] == [1.40, 1.63]
+        return json.dumps({"coupons": [{"variant": "mixed", "picks": [
+            {"candidate_id": "C1", "reason": "Yorumla uyumlu."}
+        ]}]})
+
+    monkeypatch.setattr(ai_match_analysis, "generate_match_analysis", generate)
+    result = generate_ai_coupon_variants({"matches": matches, "minimum_odds": 1.40}, api_key="test")
+    picks = [p for coupon in result for p in coupon["picks"]]
+    assert {p["candidate_id"] for p in picks} == {"1-4", "1-5", "2-4", "2-5"}
+    assert sum("otomatik" in p["ai_reason"] for p in picks) == 3
