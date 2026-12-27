@@ -2,7 +2,17 @@ from __future__ import annotations
 
 from typing import Any
 
-from data_pipeline.precompute_match_analysis import _load_league_history
+from data_pipeline.precompute_match_analysis import _initial_cache_rows, _load_league_history
+
+
+def test_forecast_only_write_never_erases_existing_commentary_during_refresh():
+    previous = {1: {"match_id": 1, "analysis_json": {"ai_analysis": "old"}}}
+    pending = {"match_id": 1, "analysis_json": {"forecast": {"draw": .3}}}
+    first_forecast = {"match_id": 2, "analysis_json": {"forecast": {"draw": .2}}}
+    ready = {"match_id": 1, "analysis_json": {"ai_analysis": "new"}}
+    assert _initial_cache_rows([pending, first_forecast], previous) == [first_forecast]
+    assert _initial_cache_rows([ready], previous) == [ready]
+    assert _initial_cache_rows([pending], {}) == [pending]
 
 
 class FakeSupabase:
