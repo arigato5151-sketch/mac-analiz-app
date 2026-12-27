@@ -1840,7 +1840,14 @@ def render_auto_coupon(
         for match in eligible_matches
     )
     mixed_profile_matches = len(eligible_matches)
-    if medium_profile_matches < legs or mixed_profile_matches < legs:
+    if not upcoming_records:
+        st.info("Seçili gün için henüz başlamamış maç bulunmuyor.")
+    elif not candidate_match_ids:
+        st.info(
+            "Yaklaşan maçlar için kullanılabilir AI yorumu ve model tahmini henüz yok. "
+            "Analizler hazır olduğunda sayfanın üstünden verileri yenileyin."
+        )
+    elif medium_profile_matches < legs or mixed_profile_matches < legs:
         st.warning(
             f"Önceki kuponlarda kullanılan aynı maç-pazar seçimlerini tekrarlamadan "
             f"dengeli ve karma profillerde en az {legs} farklı maç gerekir. "

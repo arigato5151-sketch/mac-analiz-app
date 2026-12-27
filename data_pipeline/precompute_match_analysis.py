@@ -15,6 +15,7 @@ import pandas as pd
 from app.main import (
     ANALYSIS_MODEL_VERSION,
     XG_SHADOW_MODEL_VERSION,
+    _cached_analysis_for_match,
     build_precomputed_match_analysis,
 )
 from app.forecast import model_match_forecast, tune_recent_form_prior
@@ -284,6 +285,16 @@ def _commentary_lineup_revision(row: dict[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def _initial_cache_rows(
+    rows: list[dict[str, Any]], previous: dict[int, dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Keep a complete matching card visible until its replacement is ready."""
+    return [
+        row for row in rows
+        if row["analysis_json"].get("ai_analysis") or row["match_id"] not in previous
+    ]
+
+
 def collect_match_analysis_cache(
     db: SupabaseRestClient, *, now: datetime | None = None
 ) -> list[dict[str, Any]]:
@@ -320,7 +331,8 @@ def collect_match_analysis_cache(
             "Recent AI commentary feedback summary: "
             f"{commentary_feedback['sample_size']} votes; aggregate style guidance enabled."
         )
-    cached_ai: dict[int, dict[str, Any]] = {}
+    previous: dict[int, dict[str, Any]] = {}
+    fixture_by_id = {int(item["id"]): item for item in fixtures if item.get("id") is not None}
     preserve_existing_ai = (
         get_optional_setting("AI_MISSING_ONLY").lower() == "true"
     )
@@ -381,29 +393,15 @@ def collect_match_analysis_cache(
     for offset in range(0, len(fixture_ids), 100):
         cached_rows = db.select_all(
             "match_analysis_cache",
-            columns="match_id,model_version,analysis_json",
+            columns="match_id,model_version,league_id,home_team_id,away_team_id,match_date,calculated_at,analysis_json",
             filters={"match_id": f"in.({','.join(fixture_ids[offset:offset + 100])})"},
             order="match_id.asc",
         )
         for cached in cached_rows:
-            cached_analysis = cached.get("analysis_json") or {}
-            if (
-                cached.get("model_version") == ANALYSIS_MODEL_VERSION
-                and isinstance(cached_analysis, dict)
-                and cached_analysis.get("ai_analysis")
-                and (
-                    preserve_existing_ai
-                    or cached_analysis.get("commentary_feedback_revision")
-                    == feedback_revision
-                )
-            ):
-                cached_ai[int(cached["match_id"])] = {
-                    "analysis": cached_analysis["ai_analysis"],
-                    "risk_selections": cached_analysis.get("ai_risk_selections") or {},
-                    "feedback_revision": cached_analysis.get("commentary_feedback_revision"),
-                    "lineup_revision": cached_analysis.get("commentary_lineup_revision"),
-                    "odds_revision": cached_analysis.get("commentary_odds_revision"),
-                }
+            match_id = int(cached["match_id"])
+            cached_analysis = _cached_analysis_for_match(cached, fixture_by_id.get(match_id, {}))
+            if cached_analysis and cached_analysis.get("ai_analysis") and cached_analysis.get("forecast"):
+                previous[match_id] = cached
     team_names = {
         int(item["id"]): str(item["name"])
         for item in db.select_all("teams", columns="id,name")
@@ -579,23 +577,19 @@ def collect_match_analysis_cache(
             analysis_by_match[match_id] = analysis
             lineup_revision = _commentary_lineup_revision(row)
             odds_revision = iddaa_odds_revision(latest_odds.get(match_id))
-            if (
-                match_id in cached_ai
-                and (
-                    preserve_existing_ai
-                    or (
-                        cached_ai[match_id].get("lineup_revision") == lineup_revision
-                        and cached_ai[match_id].get("odds_revision") == odds_revision
-                    )
+            cached = previous.get(match_id, {}).get("analysis_json")
+            if cached and (
+                preserve_existing_ai or (
+                    cached.get("commentary_feedback_revision") == feedback_revision
+                    and cached.get("commentary_lineup_revision") == lineup_revision
+                    and cached.get("commentary_odds_revision") == odds_revision
                 )
             ):
-                ai_package = cached_ai[match_id]
-                analysis["ai_analysis"] = ai_package["analysis"]
-                analysis["ai_risk_selections"] = ai_package["risk_selections"]
-                # Missing-only runs may reuse commentary generated with older inputs.
-                analysis["commentary_feedback_revision"] = ai_package["feedback_revision"]
-                analysis["commentary_lineup_revision"] = ai_package["lineup_revision"]
-                analysis["commentary_odds_revision"] = ai_package["odds_revision"]
+                for field in (
+                    "ai_analysis", "ai_risk_selections", "commentary_feedback_revision",
+                    "commentary_lineup_revision", "commentary_odds_revision",
+                ):
+                    analysis[field] = cached.get(field)
             else:
                 ai_context = build_compatible_match_analysis_context(
                     row,
@@ -634,10 +628,11 @@ def collect_match_analysis_cache(
     )
     # Persist forecasts before AI calls. A provider failure or cancelled
     # AI step must not leave match cards waiting on an empty analysis cache.
-    for offset in range(0, len(rows), 100):
+    initial_rows = _initial_cache_rows(rows, previous)
+    for offset in range(0, len(initial_rows), 100):
         db.upsert(
             "match_analysis_cache",
-            rows[offset : offset + 100],
+            initial_rows[offset : offset + 100],
             on_conflict="match_id",
             return_representation=False,
             retry_on_timeout=True,
@@ -721,7 +716,11 @@ def collect_match_analysis_cache(
                 f"AI precompute failed for match batch "
                 f"{offset // AI_MATCHES_PER_REQUEST + 1} ({len(batch)} matches): {exc}"
             )
-    return rows
+    # Count the cards actually visible after a partial response or provider failure.
+    return [
+        row if row["analysis_json"].get("ai_analysis") else previous.get(row["match_id"], row)
+        for row in rows
+    ]
 
 
 def main() -> None:
