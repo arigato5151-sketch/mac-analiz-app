@@ -1921,6 +1921,7 @@ def generate_ai_coupon_variants(
                 "eligible_variants": variants,
                 "market": normalized["market"],
                 "probability": probability,
+                "iddaa_odds": market.get("iddaa_odds"),
                 "market_family": normalized["market_family"],
                 "reason": normalized["reason"],
             })
@@ -1933,6 +1934,7 @@ def generate_ai_coupon_variants(
                     # This is already saved commentary; the prompt forbids rewriting it.
                     "existing_commentary": str(match.get("commentary", ""))[:1800],
                     "commentary_odds_current": bool(match.get("commentary_odds_current")),
+                    "odds_captured_at": match.get("odds_captured_at"),
                     "current_iddaa_quote_available": bool(
                         match.get("current_iddaa_quote_available")
                     ),
@@ -1951,12 +1953,14 @@ def generate_ai_coupon_variants(
         "historical_coupon_performance": context.get("historical_performance") or [],
     }
     instructions = (
-        "Yalnızca bu JSON içindeki önceden hazırlanmış maç yorumlarını, model marketlerini ve geçmiş kupon "
+        "Yalnızca bu JSON içindeki maç yorumlarını, model marketlerini, İddaa oranlarını ve geçmiş kupon "
         "performans özetini kullan. Her yorumun senaryosunu oku; available_ai_and_model_selections "
         "içindeki marketleri bu senaryoya ve kayıtlı model olasılıklarına göre değerlendirip kuponları "
         "oluştur. Mevcut maç yorumlarını yeniden yazma veya değiştirme. commentary_odds_current false "
         "veya current_iddaa_quote_available false ise yorumdaki eski oran bilgisini tamamen yok say; "
-        "oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
+        "oran için yalnızca ilgili seçimin iddaa_odds değerini ve odds_captured_at kayıt zamanını "
+        "dikkate al. iddaa_odds null ise oran yorumu yapma. Oranları model olasılığı yerine kullanma. "
+        "Oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
         "aynen kullan. Sadece available_ai_and_model_selections listesindeki "
         "candidate_id değerlerini aynen kullan; sadece eligible_variants içinde belirtilen "
         "kupon türüne seçim yap. Yeni market veya maç ekleme. Tam iki farklı kupon "

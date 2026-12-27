@@ -1697,6 +1697,11 @@ def render_auto_coupon(
             "AI yorumları dengeli ve karma iki kupon hazırlar."
         )
 
+    priced_only = st.checkbox(
+        "Yalnızca İddaa oranı bulunan seçimleri kullan",
+        value=False,
+        help="Her iki kupondaki tüm seçimler için eşleşen bir oran gerekir.",
+    )
     try:
         saved_coupons = load_ai_coupon_runs(selected_day)
     except Exception as exc:
@@ -1756,7 +1761,7 @@ def render_auto_coupon(
                 probability = float(raw_probability)
             except (TypeError, ValueError):
                 continue
-            if not math.isfinite(probability) or not 0 < probability < 1:
+            if not math.isfinite(probability) or not 0.50 <= probability < 1:
                 continue
             if coupon_market_key(match_id, market) in excluded_markets:
                 continue
@@ -1769,11 +1774,15 @@ def render_auto_coupon(
             )
             if settlement is None:
                 continue
+            price = coupon_selection_odds(latest_quote, settlement)
+            if priced_only and price is None:
+                continue
             family = coupon_market_family(settlement)
             candidate = {
                 "market": market,
                 "market_family": family,
                 "probability": probability,
+                "iddaa_odds": price,
                 "reason": saved_reasons.get(market, ""),
                 "settlement": settlement,
                 "profiles": [],
@@ -1786,7 +1795,7 @@ def render_auto_coupon(
         market_map: dict[str, dict[str, Any]] = {}
         for profile, family_markets in by_family.items():
             for family, candidates in family_markets.items():
-            # Keep the market list compact while retaining both variants.
+                # Keep the market list compact while retaining both variants.
                 ranked = _rank_coupon_candidates(list(candidates.values()), profile)
                 # A mixed-only option just below 55% must not displace the
                 # family's best eligible balanced option.
@@ -1816,6 +1825,7 @@ def render_auto_coupon(
                     "commentary": cached["ai_analysis"],
                     "commentary_odds_current": commentary_odds_current,
                     "current_iddaa_quote_available": latest_quote is not None,
+                    "odds_captured_at": (latest_quote or {}).get("captured_at"),
                     "markets": list(market_map.values()),
                 }
             )
@@ -1840,6 +1850,11 @@ def render_auto_coupon(
     )
     if not upcoming_records:
         st.info("Seçili gün için henüz başlamamış maç bulunmuyor.")
+    elif priced_only and (medium_profile_matches < legs or pair_capacity < 2 * legs):
+        st.warning(
+            "İki kupon için İddaa oranı ve maç yorumu bulunan yeterli farklı seçim yok. "
+            "Yeni oranlar geldiğinde verileri yenileyin veya oran filtresini kaldırın."
+        )
     elif not eligible_matches and not excluded_markets:
         st.info(
             "Yaklaşan maçlar için kullanılabilir AI yorumu ve model tahmini henüz yok. "
@@ -1899,7 +1914,8 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 4,
+                "market_diversity_version": 5,
+                "priced_only": priced_only,
                 "excluded_markets": sorted(excluded_markets),
                 "matches": [
                     {
@@ -1910,7 +1926,7 @@ def render_auto_coupon(
                             "current_iddaa_quote_available"
                         ],
                         "markets": [
-                            (item["candidate_id"], item["probability"])
+                            (item["candidate_id"], item["probability"], item["iddaa_odds"])
                             for item in match["markets"]
                         ],
                     }
