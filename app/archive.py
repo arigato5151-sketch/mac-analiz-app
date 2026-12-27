@@ -61,9 +61,10 @@ def render_archive() -> None:
     )) if selected else None
     team_ids: tuple[int, ...] | None = None
     if query.strip():
-        q = query.casefold().strip()
+        normalize_i = str.maketrans({"İ": "i", "ı": "i"})
+        q = query.translate(normalize_i).casefold().strip()
         team_ids = tuple(
-            sorted(team_id for team_id, name in team_names.items() if q in name.casefold())
+            sorted(team_id for team_id, name in team_names.items() if q in name.translate(normalize_i).casefold())
         )
     try:
         total = count_completed_match_history(league_ids=league_ids, team_ids=team_ids)
@@ -75,10 +76,10 @@ def render_archive() -> None:
         return
     page_size = 200
     page_count = max(1, math.ceil(total / page_size))
-    page = min(max(1, int(st.session_state.get("archive_page", 1))), page_count)
-    st.session_state["archive_page"] = page
+    if st.session_state.get("archive_page", 1) > page_count:
+        st.session_state["archive_page"] = page_count
     page = int(st.number_input(
-        "Sayfa", min_value=1, max_value=page_count, value=page, step=1, key="archive_page"
+        "Sayfa", min_value=1, max_value=page_count, step=1, key="archive_page"
     ))
     try:
         page_rows = load_completed_match_history(
@@ -127,15 +128,13 @@ def render_archive() -> None:
         "İsabetli şut": ("home_shots_on_target", "away_shots_on_target"),
         "Topa sahip olma": ("home_possession", "away_possession"),
     }
+    for field in labels:
+        matches[field] = pd.to_numeric(matches[field], errors="coerce")
     coverage = [
         f"{label} {int(matches[list(fields)].notna().all(axis=1).sum())}/{len(matches)} maç"
         for label, fields in coverage_fields.items()
     ]
     st.caption(f"{total:,} maç · {page} / {page_count} sayfa")
     st.caption("Bu sayfadaki istatistik kapsamı: " + " · ".join(coverage) + ". Eksik değerler — ile gösterilir.")
-    display_matches = matches[columns].rename(columns=labels).copy()
-    stat_columns = [labels[column] for fields in coverage_fields.values() for column in fields]
-    display_matches[stat_columns] = display_matches[stat_columns].where(
-        display_matches[stat_columns].notna(), "—"
-    )
-    st.dataframe(display_matches, width="stretch", hide_index=True)
+    display_matches = matches[columns].rename(columns=labels)
+    st.dataframe(display_matches, width="stretch", hide_index=True, placeholder="—")
