@@ -2,8 +2,8 @@ name: Eksik IdDaa oranlarını yeniden dene
 
 on:
   schedule:
-    # 09.17 ve 15.17 (Türkiye saati)
-    - cron: "17 6,12 * * *"
+    # 09.17, 15.17 ve 20.17 (Türkiye saati)
+    - cron: "17 6,12,17 * * *"
   workflow_dispatch:
 
 permissions:
@@ -33,3 +33,10 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python -m data_pipeline.fetch_iddaa_odds --retries 3 --allow-partial-retry
+      - name: Yarının eksik IdDaa oranlarını yeniden dene
+        if: ${{ !cancelled() }}
+        env:
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python -m data_pipeline.fetch_iddaa_odds --tomorrow --retries 3 --allow-partial-retry

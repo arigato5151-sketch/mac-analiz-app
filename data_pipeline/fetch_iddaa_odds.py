@@ -1,4 +1,4 @@
-"""Import today's IdDaa.com football bulletin and all available markets."""
+"""Import one Istanbul calendar day of IdDaa football markets."""
 
 from __future__ import annotations
 
@@ -687,13 +687,10 @@ def import_daily_odds(
         match_ids = [int(row["id"]) for row in matches]
         for offset in range(0, len(match_ids), 100):
             chunk = match_ids[offset : offset + 100]
-            history = db.select_all(
-                "odds_quote_history",
-                columns="match_id",
-                filters={"match_id": f"in.({','.join(map(str, chunk))})"},
-                order="match_id.asc",
+            latest = db.rpc("latest_iddaa_quotes", {"p_match_ids": chunk})
+            covered_match_ids.update(
+                int(row["match_id"]) for row in latest if _quote_has_priced_market(row)
             )
-            covered_match_ids.update(int(row["match_id"]) for row in history)
     index: dict[tuple[int, date], list[dict[str, Any]]] = {}
     for match in matches:
         if int(match["league_id"]) not in target_competitions.values():
@@ -985,7 +982,7 @@ def import_daily_odds(
         "competitions_matched": len(target_competitions),
         "leagues_missing_from_iddaa_catalogue": sorted(missing_leagues),
         "events_for_day": selected_events,
-        "events_matched": len(records),
+        "events_matched": len(matched_ids),
         "quotes_saved": len(records),
         "events_unmatched": unmatched,
         "unmatched_details": unmatched_details,
@@ -1150,7 +1147,9 @@ def write_github_summary(match_day: date, summary: dict[str, Any]) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--date", help="Istanbul calendar date (YYYY-MM-DD); defaults to today")
+    day = parser.add_mutually_exclusive_group()
+    day.add_argument("--date", help="Istanbul calendar date (YYYY-MM-DD); defaults to today")
+    day.add_argument("--tomorrow", action="store_true", help="Use tomorrow in Istanbul")
     parser.add_argument("--retries", type=int, default=3, help="Attempts before reporting failure")
     parser.add_argument(
         "--allow-partial-retry",
@@ -1161,6 +1160,8 @@ def main() -> None:
     if args.retries < 1 or args.retries > 5:
         parser.error("--retries must be between 1 and 5")
     match_day = date.fromisoformat(args.date) if args.date else datetime.now(ISTANBUL).date()
+    if args.tomorrow:
+        match_day += timedelta(days=1)
     settings = get_settings()
     db = SupabaseRestClient(settings.supabase_url, settings.supabase_service_role_key)
 

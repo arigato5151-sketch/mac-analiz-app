@@ -89,6 +89,14 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python -m data_pipeline.fetch_iddaa_odds --retries 3
+      - name: Yarın için yayımlanan IdDaa oranlarını al
+        if: inputs.ai_only != true && steps.refresh_odds.outcome == 'success'
+        continue-on-error: true
+        env:
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python -m data_pipeline.fetch_iddaa_odds --tomorrow --retries 2
       - name: Tamamlanan maçların skor ve istatistiklerini yenile
         id: refresh_results
         if: ${{ !cancelled() && inputs.ai_only != true && steps.refresh_fixtures.outcome == 'success' }}
