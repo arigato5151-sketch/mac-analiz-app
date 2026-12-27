@@ -45,6 +45,8 @@ from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import full_time_market, is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
     coupon_market_key,
+    coupon_reason,
+    coupon_variants_for_market,
     confirmed_lineup_context,
     generate_ai_coupon_variants,
     iddaa_odds_revision,
@@ -1695,6 +1697,23 @@ def render_auto_coupon(
             "AI yorumları dengeli ve karma iki kupon hazırlar."
         )
 
+    try:
+        saved_coupons = load_ai_coupon_runs(selected_day)
+    except Exception as exc:
+        st.error(
+            "Kayıtlı kuponlar okunamadığı için tekrar kontrolü yapılamadı. "
+            f"Ayrıntı: {exc}"
+        )
+        return
+    candidate_match_ids = tuple(sorted({int(row["id"]) for row in upcoming_records}))
+    try:
+        excluded_markets = set(load_ai_coupon_market_keys(candidate_match_ids))
+    except Exception as exc:
+        st.error(
+            "Önceki kuponlardaki maç-pazar seçimleri doğrulanamadı; "
+            f"tekrarlı kuponu önlemek için üretim durduruldu. Ayrıntı: {exc}"
+        )
+        return
     eligible_matches: list[dict[str, Any]] = []
     for row in upcoming_records:
         match_id = int(row["id"])
@@ -1739,6 +1758,8 @@ def render_auto_coupon(
                 continue
             if not math.isfinite(probability) or not 0 < probability < 1:
                 continue
+            if coupon_market_key(match_id, market) in excluded_markets:
+                continue
             settlement = describe_coupon_market(
                 market,
                 home_name=home_name,
@@ -1759,16 +1780,20 @@ def render_auto_coupon(
             }
             if probability >= 0.60:
                 by_family["low"].setdefault(family, {})[market] = candidate
-            if 0.30 <= probability <= 0.72:
+            if 0.50 <= probability <= 0.72:
                 by_family["medium"].setdefault(family, {})[market] = candidate
 
         market_map: dict[str, dict[str, Any]] = {}
         for profile, family_markets in by_family.items():
             for family, candidates in family_markets.items():
-                # Keep one option per market family and profile to keep the AI
-                # request small while preserving several distinct match scenarios.
+            # Keep the market list compact while retaining both variants.
                 ranked = _rank_coupon_candidates(list(candidates.values()), profile)
-                for candidate in ranked[:1]:
+                # A mixed-only option just below 55% must not displace the
+                # family's best eligible balanced option.
+                choices = ranked[:1]
+                if profile == "medium" and choices[0]["probability"] < 0.55:
+                    choices += [item for item in ranked if item["probability"] >= 0.55][:1]
+                for candidate in choices:
                     candidate_id = (
                         f"{match_id}:"
                         f"{hashlib.sha256(candidate['market'].encode('utf-8')).hexdigest()[:16]}"
@@ -1795,63 +1820,37 @@ def render_auto_coupon(
                 }
             )
 
-    try:
-        saved_coupons = load_ai_coupon_runs(selected_day)
-    except Exception as exc:
-        st.error(
-            "Kayıtlı kuponlar okunamadığı için tekrar kontrolü yapılamadı. "
-            f"Ayrıntı: {exc}"
-        )
-        return
-    candidate_match_ids = tuple(
-        sorted({int(match["match_id"]) for match in eligible_matches})
-    )
-    try:
-        excluded_markets = set(load_ai_coupon_market_keys(candidate_match_ids))
-    except Exception as exc:
-        st.error(
-            "Önceki kuponlardaki maç-pazar seçimleri doğrulanamadı; "
-            f"tekrarlı kuponu önlemek için üretim durduruldu. Ayrıntı: {exc}"
-        )
-        return
-    eligible_matches = [
-        match
-        | {
-            "markets": [
-                market
-                for market in match["markets"]
-                if coupon_market_key(
-                    int(match["match_id"]), str(market["market"])
-                )
-                not in excluded_markets
-            ]
-        }
-        for match in eligible_matches
-    ]
-    eligible_matches = [match for match in eligible_matches if match["markets"]]
+    eligible_matches = eligible_matches[:40]
     if excluded_markets:
         st.caption(
             f"Önceki kuponlarda kullanılmış {len(excluded_markets)} maç-pazar seçimi "
             "yeni kuponlardan çıkarıldı."
         )
 
-    medium_profile_matches = sum(
-        any("medium" in market.get("profiles", []) for market in match["markets"])
+    balanced_matches = [
+        match
         for match in eligible_matches
-    )
+        if any("balanced" in coupon_variants_for_market(market) for market in match["markets"])
+    ]
+    medium_profile_matches = len(balanced_matches)
     mixed_profile_matches = len(eligible_matches)
+    # A fixture with a single market cannot supply both coupons.
+    pair_capacity = mixed_profile_matches + sum(
+        len(match["markets"]) > 1 for match in balanced_matches
+    )
     if not upcoming_records:
         st.info("Seçili gün için henüz başlamamış maç bulunmuyor.")
-    elif not candidate_match_ids:
+    elif not eligible_matches and not excluded_markets:
         st.info(
             "Yaklaşan maçlar için kullanılabilir AI yorumu ve model tahmini henüz yok. "
             "Analizler hazır olduğunda sayfanın üstünden verileri yenileyin."
         )
-    elif medium_profile_matches < legs or mixed_profile_matches < legs:
+    elif medium_profile_matches < legs or pair_capacity < 2 * legs:
         st.warning(
             f"Önceki kuponlarda kullanılan aynı maç-pazar seçimlerini tekrarlamadan "
             f"dengeli ve karma profillerde en az {legs} farklı maç gerekir. "
-            f"Şu anda dengeli: {medium_profile_matches}, karma: {mixed_profile_matches}."
+            f"Şu anda dengeli: {medium_profile_matches}, karma: {mixed_profile_matches}. "
+            f"İki kupon için toplam {pair_capacity} farklı seçim kullanılabilir."
         )
     def api_key_setting(name: str) -> str:
         return "".join(get_optional_setting(name).replace("\ufeff", "").split())
@@ -1891,7 +1890,7 @@ def render_auto_coupon(
     can_generate = (
         can_generate_as_user
         and medium_profile_matches >= legs
-        and mixed_profile_matches >= legs
+        and pair_capacity >= 2 * legs
         and has_ai_provider
     )
     generation_signature = hashlib.sha256(
@@ -1900,7 +1899,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 3,
+                "market_diversity_version": 4,
                 "excluded_markets": sorted(excluded_markets),
                 "matches": [
                     {
@@ -1915,7 +1914,7 @@ def render_auto_coupon(
                             for item in match["markets"]
                         ],
                     }
-                    for match in eligible_matches[:40]
+                    for match in eligible_matches
                 ],
             },
             ensure_ascii=False,
@@ -1948,7 +1947,7 @@ def render_auto_coupon(
                         {
                             "coupon_date": selected_day.isoformat(),
                             "requested_legs": legs,
-                            "matches": eligible_matches[:40],
+                            "matches": eligible_matches,
                             "historical_performance": learning,
                             "excluded_markets": sorted(excluded_markets),
                         },
@@ -2001,13 +2000,13 @@ def render_auto_coupon(
                 )
                 st.session_state.pop("ai_coupon_pending_request", None)
                 st.session_state.pop("ai_coupon_generated_request", None)
-                load_ai_coupon_runs.clear()
-                load_ai_coupon_market_keys.clear()
-                st.success("İki AI kuponu kaydedildi.")
+                st.session_state["ai_coupon_saved_day"] = selected_day
                 st.rerun()
             except Exception as exc:
                 st.error(f"AI kuponu oluşturulamadı veya kaydedilemedi: {exc}")
 
+    if st.session_state.pop("ai_coupon_saved_day", None) == selected_day:
+        st.success("Dengeli ve Karma kuponlar kaydedildi.")
     st.markdown("### Kaydedilen kuponlar")
     if not saved_coupons:
         st.info(f"{selected_day:%d.%m.%Y} için kaydedilmiş kupon yok.")
@@ -2057,13 +2056,13 @@ def render_auto_coupon(
                     st.markdown(f"**{home} – {away}**")
                     st.write(str(item.get("market", "")))
                     selection_odds = coupon_selection_odds(
-                        item.get("odds_quote") or quote_by_id.get(int(item["match_id"])),
+                        item.get("odds_quote"),
                         item.get("settlement"),
                     )
                     st.caption(
-                        f"Kayıtlı seçim oranı: {selection_odds:.2f}"
+                        f"Kupon oluşturulurken kayıtlı oran: {selection_odds:.2f}"
                         if selection_odds is not None
-                        else "Bu seçim için kayıtlı oran yok"
+                        else "Kupon oluşturulduğu ana ait oran bulunamadı"
                     )
                     selection_status = item.get("status", "pending")
                     selection_label = {
@@ -2077,7 +2076,9 @@ def render_auto_coupon(
                         f"{selection_label}"
                     )
                     if item.get("ai_reason"):
-                        _render_coupon_reason(str(item["ai_reason"]))
+                        _render_coupon_reason(
+                            coupon_reason(str(item["ai_reason"]), float(item["model_probability"]))
+                        )
                     kickoff = pd.to_datetime(
                         match.get("match_date"), utc=True, errors="coerce"
                     )
@@ -2210,9 +2211,9 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
                             selection.get("odds_quote"), selection.get("settlement")
                         )
                         st.caption(
-                            f"Kayıtlı seçim oranı: {selection_odds:.2f}"
+                            f"Kupon oluşturulurken kayıtlı oran: {selection_odds:.2f}"
                             if selection_odds is not None
-                            else "Bu seçim için kayıtlı oran yok"
+                            else "Kupon oluşturulduğu ana ait oran bulunamadı"
                         )
                         match_status = str(match.get("status") or "").casefold()
                         if match.get("home_score") is not None and match.get("away_score") is not None:

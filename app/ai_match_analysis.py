@@ -1831,6 +1831,26 @@ def coupon_market_key(match_id: int, market: str) -> tuple[int, str]:
     return int(match_id), " ".join(str(market).casefold().split())
 
 
+def coupon_variants_for_market(candidate: dict[str, Any]) -> list[str]:
+    probability = float(candidate["probability"])
+    profiles = candidate.get("profiles", [])
+    variants = []
+    if "medium" in profiles and 0.55 <= probability <= 0.72:
+        variants.append("balanced")
+    if ("medium" in profiles or "low" in profiles) and probability >= 0.50:
+        variants.append("mixed")
+    return variants
+
+
+def coupon_reason(reason: str, probability: float) -> str:
+    """Use the stored probability for explicit model claims, including older cards."""
+    percent = f"%{probability * 100:.1f}"
+    number = r"(?:%\s*\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?\s*%)"
+    model = r"model\s+olasılı[ğk]\w*"
+    reason = re.sub(rf"{number}(?=\s+{model})", percent, reason, flags=re.I)
+    return re.sub(rf"({model}\s*[:=]?\s*){number}", rf"\g<1>{percent}", reason, flags=re.I)
+
+
 def generate_ai_coupon_variants(
     context: dict[str, Any],
     *,
@@ -1847,6 +1867,7 @@ def generate_ai_coupon_variants(
         for match_id, market in context.get("excluded_markets", [])
     }
     allowed: dict[str, dict[str, Any]] = {}
+    seen_ids: set[str] = set()
     compact_matches: list[dict[str, Any]] = []
     for match in matches:
         if not isinstance(match, dict):
@@ -1867,7 +1888,7 @@ def generate_ai_coupon_variants(
                 not candidate_id
                 or not math.isfinite(probability)
                 or not 0 < probability < 1
-                or candidate_id in allowed
+                or candidate_id in seen_ids
             ):
                 continue
             normalized = {
@@ -1887,8 +1908,22 @@ def generate_ai_coupon_variants(
             }
             if coupon_market_key(normalized["match_id"], normalized["market"]) in excluded_markets:
                 continue
-            allowed[candidate_id] = normalized
-            valid_markets.append({key: value for key, value in normalized.items() if key != "settlement"})
+            variants = coupon_variants_for_market(normalized)
+            if not variants:
+                continue
+            # Keep the full database identifier server-side. Short references are
+            # easier for providers to reproduce than a match ID and hex digest.
+            ref = f"C{len(allowed) + 1}"
+            seen_ids.add(candidate_id)
+            allowed[ref] = normalized
+            valid_markets.append({
+                "candidate_id": ref,
+                "eligible_variants": variants,
+                "market": normalized["market"],
+                "probability": probability,
+                "market_family": normalized["market_family"],
+                "reason": normalized["reason"],
+            })
         if valid_markets:
             compact_matches.append(
                 {
@@ -1923,7 +1958,8 @@ def generate_ai_coupon_variants(
         "veya current_iddaa_quote_available false ise yorumdaki eski oran bilgisini tamamen yok say; "
         "oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
         "aynen kullan. Sadece available_ai_and_model_selections listesindeki "
-        "candidate_id değerlerini aynen kullan; yeni market veya maç ekleme. Tam iki farklı kupon "
+        "candidate_id değerlerini aynen kullan; sadece eligible_variants içinde belirtilen "
+        "kupon türüne seçim yap. Yeni market veya maç ekleme. Tam iki farklı kupon "
         "üret: variant değerleri balanced ve mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
         "kombinasyonları birbirinden farklı olsun ve iki kupon arasında aynı maçın aynı marketini "
@@ -1933,7 +1969,8 @@ def generate_ai_coupon_variants(
         "daha yüksek gözlenen tutma oranlı aileyi tercih et. "
         "mixed seçiminde yorumla uyumlu farklı olasılık profillerini "
         "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
-        "seçime mevcut yorum ve model olasılığına dayalı kısa reason ver; kesinlik veya kazanç "
+        "seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma, bunları uygulama "
+        "ayrıca gösterir. Kesinlik veya kazanç "
         "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"balanced\","
         "\"picks\":[{\"candidate_id\":\"...\",\"reason\":\"...\"}]}, ...]}"
     )
@@ -2019,17 +2056,10 @@ def generate_ai_coupon_variants(
             if variant in expected_variants and variant not in variants_by_name:
                 variants_by_name[variant] = coupon
 
-    def candidate_is_valid_for(candidate: dict[str, Any], variant: str) -> bool:
-        profiles = candidate.get("profiles", [])
-        probability = float(candidate["probability"])
-        if variant == "balanced":
-            return "medium" in profiles and 0.55 <= probability <= 0.72
-        return bool(profiles) and probability >= 0.50
-
     fallback_pool: dict[str, list[dict[str, Any]]] = {}
     for variant in variant_order:
         fallback_pool[variant] = sorted(
-            [item for item in allowed.values() if candidate_is_valid_for(item, variant)],
+            [item for item in allowed.values() if variant in coupon_variants_for_market(item)],
             key=(
                 (lambda item: abs(float(item["probability"]) - 0.55))
                 if variant == "balanced"
@@ -2042,95 +2072,72 @@ def generate_ai_coupon_variants(
                 f"{variant} profili için {requested_legs} farklı maçta yeterli model tahmini yok."
             )
 
-    signatures: set[tuple[str, ...]] = set()
-    used_markets_across_coupons: set[tuple[int, str]] = set()
-    validated: list[dict[str, Any]] = []
-
+    preferred: dict[str, dict[str, str]] = {variant: {} for variant in variant_order}
     for variant in variant_order:
-        ai_coupon = variants_by_name.get(variant, {})
-        ai_picks = ai_coupon.get("picks", [])
+        ai_picks = variants_by_name.get(variant, {}).get("picks", [])
         if not isinstance(ai_picks, list):
-            ai_picks = []
-        preferred: list[tuple[dict[str, Any], str]] = []
+            continue
         for pick in ai_picks:
             if not isinstance(pick, dict):
                 continue
-            candidate = allowed.get(str(pick.get("candidate_id", "")).strip())
-            reason = str(pick.get("reason", "")).strip()
-            if candidate and reason and candidate_is_valid_for(candidate, variant):
-                preferred.append((candidate, reason[:300]))
+            ref = str(pick.get("candidate_id", "")).strip()
+            candidate = allowed.get(ref)
+            reason = str(pick.get("reason") or "").strip()
+            if candidate and reason and variant in coupon_variants_for_market(candidate):
+                preferred[variant][ref] = reason[:300]
 
+    # Every balanced option is also eligible for mixed. Using the only market
+    # on a fixture removes that fixture entirely from the second coupon.
+    markets: dict[int, set[str]] = {}
+    for item in fallback_pool["mixed"]:
+        mid, market = coupon_market_key(item["match_id"], item["market"])
+        markets.setdefault(mid, set()).add(market)
+    single_budget = len(markets) - requested_legs
+    reserved = {
+        coupon_market_key(allowed[ref]["match_id"], allowed[ref]["market"])
+        for ref in preferred["mixed"]
+    }
+    used: set[tuple[int, str]] = set()
+    validated: list[dict[str, Any]] = []
+    for variant in variant_order:
         pool = fallback_pool[variant]
-        coupon_picks: list[dict[str, Any]] | None = None
-        max_attempts = max(1, len(pool))
-        for attempt in range(max_attempts):
-            if attempt == 0:
-                ordered = [item for item, _reason in preferred] + pool
-            else:
-                offset = attempt % len(pool)
-                ordered = pool[offset:] + pool[:offset] + [item for item, _reason in preferred]
-
-            selected: list[dict[str, Any]] = []
-            selected_ids: set[str] = set()
-            selected_matches: set[int] = set()
-            selected_markets: set[tuple[int, str]] = set()
-            preferred_reasons = {
-                item["candidate_id"]: reason for item, reason in preferred
-            }
-            for candidate in ordered:
-                candidate_id = candidate["candidate_id"]
-                match_id = candidate["match_id"]
-                candidate_market = coupon_market_key(
-                    candidate["match_id"], candidate["market"]
-                )
-                if (
-                    candidate_id in selected_ids
-                    or match_id in selected_matches
-                    or candidate_market in selected_markets
-                    or candidate_market in used_markets_across_coupons
-                ):
-                    continue
-                reason = preferred_reasons.get(candidate_id)
-                if not reason:
-                    reason = candidate.get("reason") or (
-                        "Eksik kupon ayağı kayıtlı model tahminleriyle tamamlandı; "
-                        f"model olasılığı %{float(candidate['probability']) * 100:.1f}."
-                    )
-                selected.append(
-                    candidate | {"ai_reason": str(reason)[:300], "status": "pending"}
-                )
-                selected_ids.add(candidate_id)
-                selected_matches.add(match_id)
-                selected_markets.add(candidate_market)
-                if len(selected) == requested_legs:
-                    break
-
-            if len(selected) != requested_legs:
+        if variant == "balanced":
+            # Avoid consuming a valid mixed choice when filling a missing leg.
+            pool = sorted(pool, key=lambda p: coupon_market_key(p["match_id"], p["market"]) in reserved)
+        reasons = {allowed[ref]["candidate_id"]: text for ref, text in preferred[variant].items()}
+        ordered = [allowed[ref] for ref in preferred[variant]] + pool
+        selected: list[dict[str, Any]] = []
+        selected_matches: set[int] = set()
+        for candidate in ordered:
+            key = coupon_market_key(candidate["match_id"], candidate["market"])
+            mid = key[0]
+            if mid in selected_matches or key in used:
                 continue
-            if variant == "balanced":
-                remaining_mixed_matches = {
-                    int(item["match_id"])
-                    for item in fallback_pool["mixed"]
-                    if coupon_market_key(item["match_id"], item["market"])
-                    not in selected_markets
-                }
-                if len(remaining_mixed_matches) < requested_legs:
+            if variant == "balanced" and len(markets[mid]) == 1:
+                if single_budget <= 0:
                     continue
-            signature = tuple(sorted(selected_ids))
-            if signature not in signatures:
-                coupon_picks = selected
-                signatures.add(signature)
-                used_markets_across_coupons.update(selected_markets)
+                single_budget -= 1
+            reason = reasons.get(candidate["candidate_id"])
+            if not reason:
+                reason = "Kayıtlı model tahminiyle otomatik tamamlandı."
+                if candidate.get("reason"):
+                    reason += " " + candidate["reason"]
+            selected.append(
+                candidate | {
+                    "ai_reason": coupon_reason(reason, candidate["probability"])[:300],
+                    "status": "pending",
+                }
+            )
+            selected_matches.add(mid)
+            used.add(key)
+            if len(selected) == requested_legs:
                 break
-
-        if coupon_picks is None:
+        if len(selected) != requested_legs:
             raise MatchAnalysisAIError(
                 "Yapay zekâ geçersiz veya birbirini tekrarlayan kuponlar döndürdü; "
                 "aynı maçın aynı marketini ayıracak yeterli farklı model seçeneği bulunamadı."
             )
-        validated.append(
-            {"variant": variant, "picks": coupon_picks, "ai_model": selected_model}
-        )
+        validated.append({"variant": variant, "picks": selected, "ai_model": selected_model})
 
     return validated
 
