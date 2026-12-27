@@ -14,18 +14,16 @@ from typing import Any
 import pandas as pd
 import requests
 
+from app.market_mapping import full_time_market
+
 
 class MatchAnalysisAIError(RuntimeError):
     """A safe, user-facing error for AI commentary generation."""
 
 
 def iddaa_odds_revision(quote: dict[str, Any] | None) -> str:
-    """Hash the latest quote so cached commentary can be checked for freshness."""
-    payload = {
-        "captured_at": (quote or {}).get("captured_at"),
-        "source_updated_at": (quote or {}).get("source_updated_at"),
-        "odds": (quote or {}).get("odds"),
-    }
+    """A repeated capture of the same prices does not invalidate commentary."""
+    payload = (quote or {}).get("odds")
     serialized = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
@@ -246,7 +244,7 @@ def _iddaa_odds_context(
         if not isinstance(market, dict):
             continue
         name = str(market.get("market_name") or "")
-        normalized_name = normalize(name)
+        category = full_time_market(market)
         market_id = str(market.get("market_id") or "")
         sport_type = str(market.get("sport_type") or "")
         raw_selections = market.get("selections", [])
@@ -255,30 +253,13 @@ def _iddaa_odds_context(
             for item in raw_selections
             if isinstance(item, dict)
         }
-        if any(term in normalized_name for term in ("korner", "corner", "kart", "card", "yari", "half")):
-            ignored_market_count += 1
-            continue
-        if (
-            "karsilikli gol" in normalized_name
-            and selection_names in ({"var", "yok"}, {"evet", "hayir"}, {"yes", "no"})
-        ):
+        if category == "btts" and selection_names in ({"var", "yok"}, {"evet", "hayir"}, {"yes", "no"}):
             kind = "both_teams_to_score"
-        elif (sport_type == "2" and market_id in {"603", "604"}) or (
-            sport_type == "4" and market_id in {"203", "207"}
+        elif category in {"home_goals", "away_goals", "total_goals"} and selection_names in (
+            {"alt", "ust"}, {"under", "over"}
         ):
-            kind = "team_goals"
-        elif (
-            selection_names in ({"alt", "ust"}, {"under", "over"})
-            and (
-                any(term in normalized_name for term in ("alt/ust", "alt ust", "over/under", "toplam gol"))
-                or market_id == "101"
-            )
-        ):
-            kind = "total_goals"
-        elif (
-            selection_names in ({"1", "0", "2"}, {"1", "x", "2"})
-            and market.get("line") in (None, "", 0, "0")
-        ):
+            kind = "total_goals" if category == "total_goals" else "team_goals"
+        elif category == "result" and selection_names in ({"1", "0", "2"}, {"1", "x", "2"}):
             kind = "result"
         else:
             ignored_market_count += 1
@@ -302,7 +283,7 @@ def _iddaa_odds_context(
                 "odds": odd,
                 "raw_implied_probability": 1 / odd,
             })
-        if len(selections) < 2:
+        if len(selections) != (3 if kind == "result" else 2):
             continue
         implied_total = sum(item["raw_implied_probability"] for item in selections)
         for item in selections:

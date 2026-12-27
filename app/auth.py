@@ -9,7 +9,6 @@ from typing import Any
 
 import requests
 import streamlit as st
-import extra_streamlit_components as stx
 
 from config.settings import get_public_supabase_settings
 
@@ -265,6 +264,8 @@ def _handle_sign_out() -> None:
 
 
 def render_auth_sidebar() -> None:
+    import extra_streamlit_components as stx
+
     cookie_manager = stx.CookieManager(key=AUTH_COOKIE_COMPONENT_KEY)
     session = get_auth_session(refresh_token=cookie_manager.get(AUTH_REFRESH_COOKIE))
     if st.session_state.pop(AUTH_CLEAR_COOKIE_KEY, False):
