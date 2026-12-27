@@ -107,3 +107,47 @@ render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
     assert "kaydedildi" in app.success[0].value
     app.run()
     assert not app.success and len(requests) == 2
+
+
+def test_price_filter_sends_only_matching_prices_to_provider(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from app import main, ai_match_analysis
+
+    calls = []
+    monkeypatch.setattr(main, "is_coupon_generator_authorized", lambda: True)
+    monkeypatch.setattr(main, "get_optional_setting", lambda name: "test")
+    monkeypatch.setattr(main, "_cached_analysis_for_match", lambda record, row: record)
+    monkeypatch.setattr(main, "_model_markets", lambda *args: {
+        "1X": 0.61, "2,5 gol üst": 0.57, "3,5 gol üst": 0.55,
+    })
+    monkeypatch.setattr(main, "coupon_selection_odds", lambda quote, rule:
+                        None if rule.get("line") == 3.5 else quote["price"])
+    monkeypatch.setattr(main, "load_ai_coupon_learning_summary", lambda: [])
+    monkeypatch.setattr(main, "load_ai_coupon_runs", lambda day: [])
+    monkeypatch.setattr(main, "load_ai_coupon_market_keys", lambda ids: [])
+
+    def generate(context, **kwargs):
+        calls.append(context)
+        return '{"coupons":[]}'
+
+    monkeypatch.setattr(ai_match_analysis, "generate_match_analysis", generate)
+    monkeypatch.setattr(main, "submit_ai_coupon_runs", lambda **kwargs: [])
+    app = AppTest.from_string("""
+from datetime import date
+import pandas as pd
+from app.main import render_auto_coupon
+matches = [dict(id=i, home_team_id=i, away_team_id=i+2, status="scheduled",
+                match_date="2099-01-01T15:00:00Z") for i in [1,2]]
+analyses = [dict(match_id=i, ai_analysis="test", forecast={"score_matrix":[]}) for i in [1,2]]
+quotes = [dict(match_id=i, price=1.5+i, captured_at="2099-01-01T10:00:00Z") for i in [1,2]]
+render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1), quotes)
+""").run()
+    app.checkbox[0].check().run()
+    assert not app.button[0].disabled
+    app.button[0].click().run()
+    assert not app.error and not app.exception and len(calls) == 1
+    for match in calls[0]["matches"]:
+        assert match["odds_captured_at"] == "2099-01-01T10:00:00Z"
+        options = match["available_ai_and_model_selections"]
+        assert {o["market"] for o in options} == {"1X", "2,5 gol üst"}
+        assert all(o["iddaa_odds"] == 1.5 + match["match_id"] for o in options)
