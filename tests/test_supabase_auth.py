@@ -439,7 +439,7 @@ def test_sign_out_deletes_browser_auth_cookie(monkeypatch) -> None:
     }
     monkeypatch.setattr(auth.st, "session_state", session_state)
     monkeypatch.setattr(auth.st, "context", SimpleNamespace(cookies={}))
-    monkeypatch.setattr(auth.stx, "CookieManager", lambda **_kwargs: manager)
+    monkeypatch.setattr("extra_streamlit_components.CookieManager", lambda **_kwargs: manager)
     monkeypatch.setattr(auth.st, "sidebar", nullcontext())
     monkeypatch.setattr(auth.st, "container", lambda **_kwargs: nullcontext())
     monkeypatch.setattr(auth.st, "subheader", lambda *_args, **_kwargs: None)
@@ -484,7 +484,7 @@ def test_auth_cookie_rewrite_uses_secure_seven_day_strict_settings(monkeypatch) 
     }
     monkeypatch.setattr(auth.st, "session_state", session_state)
     monkeypatch.setattr(auth.st, "context", type("Context", (), {"cookies": {}})())
-    monkeypatch.setattr(auth.stx, "CookieManager", lambda **_kwargs: manager)
+    monkeypatch.setattr("extra_streamlit_components.CookieManager", lambda **_kwargs: manager)
     monkeypatch.setattr(auth.st, "sidebar", nullcontext())
     monkeypatch.setattr(auth.st, "container", lambda **_kwargs: nullcontext())
     monkeypatch.setattr(auth.st, "subheader", lambda *_args, **_kwargs: None)
