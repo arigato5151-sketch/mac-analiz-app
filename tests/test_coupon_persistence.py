@@ -1,0 +1,109 @@
+from datetime import date
+
+from app.components import data
+from db.db_client import DatabaseError
+
+
+def test_saved_odds_are_per_coupon_and_never_use_future_prices():
+    runs = [
+        {"id": i, "created_at": f"2026-12-27T{h}:00:00+03:00"}
+        for i, h in enumerate((12, 13, 14), 1)
+    ]
+    selections = [{"id": i, "coupon_id": i, "match_id": 42} for i in (1, 2, 3)]
+
+    class Db:
+        def select_all(self, table, **kwargs):
+            assert table == "odds_quote_history"
+            filters = kwargs["filters"]
+            if "id" in filters:
+                assert filters["id"] == "in.(2,3)"
+                return [{"id": 2}, {"id": 3}]
+            assert filters["bookmaker"] == "eq.iddaa.com"
+            assert kwargs["order"] == "captured_at.desc,id.desc"
+            return [
+                {"id": i, "match_id": 42, "captured_at": f"2026-12-27T{h}:00:00Z"}
+                for i, h in [(3, 11), (2, 10), (1, 10)]
+            ]
+
+    assert data._coupon_quotes_at_creation(Db(), runs, selections) == {2: {"id": 2}, 3: {"id": 3}}
+
+    class Unavailable:
+        def select_all(self, *args, **kwargs):
+            raise DatabaseError("unavailable")
+
+    assert data._coupon_quotes_at_creation(Unavailable(), runs, selections) == {}
+
+
+def test_successful_save_invalidates_cards_history_and_exclusions(monkeypatch):
+    cleared = []
+
+    class Db:
+        def select_all(self, *args, **kwargs):
+            return []
+
+        def rpc(self, name, params):
+            assert name == "create_ai_coupon_runs"
+            return [{"coupon_id": 1}, {"coupon_id": 2}]
+
+    monkeypatch.setattr(data, "get_authenticated_db", Db)
+    for loader in [data.load_ai_coupon_runs, data.load_ai_coupon_history, data.load_ai_coupon_market_keys]:
+        monkeypatch.setattr(loader, "clear", lambda item=loader: cleared.append(item))
+
+    data.submit_ai_coupon_runs(
+        request_id="test", session_id="test", coupon_date=date(2026, 12, 27),
+        ai_model="Google Gemini: gemini-3.8-flash", coupons=[],
+    )
+    assert len(set(cleared)) == 3
+
+
+def test_retry_reuses_request_and_shows_confirmation_after_rerun(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    from app import main, ai_match_analysis
+
+    calls, requests, saved = [], [], []
+    monkeypatch.setattr(main, "is_coupon_generator_authorized", lambda: True)
+    monkeypatch.setattr(main, "get_optional_setting", lambda name: "test")
+    monkeypatch.setattr(main, "_cached_analysis_for_match", lambda record, row: record)
+    monkeypatch.setattr(main, "_model_markets", lambda *args: {"1X": 0.61, "2,5 gol üst": 0.57})
+    monkeypatch.setattr(main, "load_ai_coupon_learning_summary", lambda: [])
+    monkeypatch.setattr(main, "load_ai_coupon_runs", lambda day: saved)
+    monkeypatch.setattr(main, "load_ai_coupon_market_keys", lambda ids: [])
+
+    def generate(context, **kwargs):
+        calls.append(context)
+        return '{"coupons":[{"variant":"balanced","picks":[{"candidate_id":"C1","reason":"test"}]}]}'
+
+    def submit(**kwargs):
+        requests.append(kwargs)
+        if len(requests) == 1:
+            raise DatabaseError("timeout")
+        for coupon in kwargs["coupons"]:
+            saved.append({
+                "variant": coupon["variant"], "created_at": "2026-12-27T10:00:00Z",
+                "status": "pending", "selections": [
+                    dict(p, model_probability=p["probability"], ai_reason=p["reason"])
+                    for p in coupon["picks"]
+                ],
+            })
+
+    monkeypatch.setattr(ai_match_analysis, "generate_match_analysis", generate)
+    monkeypatch.setattr(main, "submit_ai_coupon_runs", submit)
+    app = AppTest.from_string("""
+from datetime import date
+import pandas as pd
+from app.main import render_auto_coupon
+matches = [dict(id=i, home_team_id=i, away_team_id=i+2, status="scheduled",
+                match_date="2099-01-01T15:00:00Z") for i in [1,2]]
+analyses = [dict(match_id=i, ai_analysis="test", forecast={"score_matrix":[]}) for i in [1,2]]
+render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
+""").run()
+    assert not app.exception and not app.button[0].disabled
+    app.button[0].click().run()
+    assert "timeout" in app.error[0].value and not app.success
+    app.button[0].click().run()
+    assert not app.exception and not app.error
+    assert len(calls) == 1 and len(requests) == 2 and requests[0] == requests[1]
+    assert len(saved) == 2 and all(len(row["selections"]) == 2 for row in saved)
+    assert "kaydedildi" in app.success[0].value
+    app.run()
+    assert not app.success and len(requests) == 2
