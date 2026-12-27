@@ -16,6 +16,10 @@ AUTH_SESSION_KEY = "_supabase_auth_session"
 AUTH_REFRESH_COOKIE = "mac_analiz_auth_refresh"
 AUTH_COOKIE_COMPONENT_KEY = "supabase_auth_cookie_manager"
 AUTH_CLEAR_COOKIE_KEY = "_supabase_auth_clear_cookie"
+AUTH_COOKIE_SYNCED = "_auth_cookie_synced"
+AUTH_RESTORE_BLOCKED = "_auth_restore_blocked"
+AUTH_RETRY_AT = "_auth_retry_at"
+AUTH_SIDEBAR_ACTIVE = "_auth_sidebar_active"
 AUTH_NOTICE_KEY = "_supabase_auth_notice"
 PASSWORD_WIDGET_GENERATION_KEY = "_supabase_auth_password_generation"
 AUTH_TIMEOUT_SECONDS = 10.0
@@ -24,6 +28,10 @@ AUTH_COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
 
 class AuthError(RuntimeError):
     """Safe, user-facing authentication error without provider response details."""
+
+
+class AuthUnavailable(AuthError):
+    """Temporary failure. Keep the current refresh credential for a later attempt."""
 
 
 def _auth_request(
@@ -52,7 +60,7 @@ def _auth_request(
             timeout=AUTH_TIMEOUT_SECONDS,
         )
     except requests.RequestException:
-        raise AuthError("Supabase Auth servisine ulaşılamadı. Biraz sonra yeniden deneyin.") from None
+        raise AuthUnavailable("Supabase Auth servisine ulaşılamadı. Biraz sonra yeniden deneyin.") from None
 
     try:
         decoded = response.json()
@@ -61,9 +69,9 @@ def _auth_request(
     result = decoded if isinstance(decoded, dict) else {}
 
     if not response.ok:
-        error_code = str(result.get("code") or result.get("error_code") or "")
-        if response.status_code == 429:
-            message = "Çok fazla deneme yapıldı. Birkaç dakika sonra yeniden deneyin."
+        error_code = str(result.get("error_code") or result.get("code") or "")
+        if response.status_code in {408, 429} or response.status_code >= 500:
+            raise AuthUnavailable("Oturum servisi geçici olarak kullanılamıyor. Biraz sonra yeniden deneyin.")
         elif error_code in {"invalid_credentials", "invalid_grant"}:
             message = "E-posta veya parola geçersiz."
         elif error_code == "weak_password":
@@ -125,7 +133,7 @@ def _refresh(session: dict[str, Any]) -> dict[str, Any]:
     )
     updated = _session_from_response(result, str(session.get("email") or ""))
     if updated is None:
-        raise AuthError("Oturum yenilenemedi. Yeniden giriş yapın.")
+        raise AuthUnavailable("Oturum servisi eksik yanıt verdi. Biraz sonra yeniden deneyin.")
     return updated
 
 
@@ -146,9 +154,9 @@ def _session_from_auth_cookie(value: str) -> dict[str, Any] | None:
         encoded = value[3:]
         payload = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4))
         data = json.loads(payload)
-    except (ValueError, json.JSONDecodeError):
+    except ValueError:
         return None
-    if not isinstance(data, dict) or not data.get("refresh_token"):
+    if not isinstance(data, dict) or not isinstance(data.get("refresh_token"), str) or not data["refresh_token"]:
         return None
     session = {"refresh_token": str(data["refresh_token"])}
     if data.get("user_id"):
@@ -156,52 +164,71 @@ def _session_from_auth_cookie(value: str) -> dict[str, Any] | None:
     return session
 
 
+def _forget_session() -> None:
+    st.session_state.pop(AUTH_SESSION_KEY, None)
+    st.session_state.pop(AUTH_RETRY_AT, None)
+    st.session_state.pop(AUTH_COOKIE_SYNCED, None)
+    st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
+    # The initial request and the browser component can still contain the old
+    # credential after deletion. Do not restore it on subsequent reruns.
+    st.session_state[AUTH_RESTORE_BLOCKED] = True
+
+
+def _store_session(session: dict[str, Any]) -> None:
+    for key in (AUTH_RESTORE_BLOCKED, AUTH_CLEAR_COOKIE_KEY, AUTH_RETRY_AT, AUTH_COOKIE_SYNCED):
+        st.session_state.pop(key, None)
+    st.session_state[AUTH_SESSION_KEY] = session
+
+
 def get_auth_session(*, refresh_token: str | None = None) -> dict[str, Any] | None:
-    """Return the current session, restoring it from the browser after a reload."""
-    if st.session_state.get(AUTH_CLEAR_COOKIE_KEY):
+    """Rotate only from the sidebar, which can persist the returned credential."""
+    state = st.session_state
+    if state.get(AUTH_CLEAR_COOKIE_KEY) or state.get(AUTH_RESTORE_BLOCKED):
         return None
-    session = st.session_state.get(AUTH_SESSION_KEY)
-    if not isinstance(session, dict):
-        cookie_value = refresh_token or st.context.cookies.get(AUTH_REFRESH_COOKIE)
-        if not cookie_value:
-            return None
-        session = _session_from_auth_cookie(str(cookie_value))
-        if session is None:
-            st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
-            st.session_state[AUTH_NOTICE_KEY] = (
-                "warning",
-                "Oturum bilgisi okunamadı. Devam etmek için yeniden giriş yapın.",
-            )
-            return None
-        if (
-            not session.get("access_token")
-            or int(session.get("expires_at") or 0) <= int(time.time()) + 60
-        ):
-            try:
-                session = _refresh(session)
-            except AuthError:
-                st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
-                st.session_state[AUTH_NOTICE_KEY] = (
-                    "warning",
-                    "Oturum yenilenemedi. Devam etmek için yeniden giriş yapın.",
-                )
-                return None
-        st.session_state[AUTH_SESSION_KEY] = session
-        return session
-    if int(session.get("expires_at") or 0) > int(time.time()) + 60:
+    session = state.get(AUTH_SESSION_KEY)
+    now = time.time()
+    expires = int(session.get("expires_at") or 0) if isinstance(session, dict) else 0
+    if expires > now + 60:
         return session
 
+    # Data helpers run after the sidebar and must never rotate a second time
+    # or fall back to the cookie from the initial WebSocket handshake.
+    if refresh_token is None and state.get(AUTH_SIDEBAR_ACTIVE):
+        return session if expires > now else None
+    if state.get(AUTH_RETRY_AT, 0) > now:
+        return session if expires > now else None
+
+    if refresh_token is None:
+        refresh_token = st.context.cookies.get(AUTH_REFRESH_COOKIE)
+    if refresh_token:
+        source = _session_from_auth_cookie(str(refresh_token))
+        if source is None:
+            _forget_session()
+            state[AUTH_NOTICE_KEY] = (
+                "warning", "Oturum bilgisi okunamadı. Devam etmek için yeniden giriş yapın."
+            )
+            return None
+    elif refresh_token == "":
+        # The fresh browser read is asynchronous. Never reuse a potentially
+        # superseded token from another tab while waiting for its response.
+        return session if expires > now else None
+    elif session:
+        source = session
+    else:
+        return None
     try:
-        refreshed = _refresh(session)
+        refreshed = _refresh(source)
+    except AuthUnavailable as exc:
+        state[AUTH_RETRY_AT] = now + 30
+        state[AUTH_NOTICE_KEY] = ("warning", str(exc))
+        return session if expires > now else None
     except AuthError:
-        st.session_state.pop(AUTH_SESSION_KEY, None)
-        st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
-        st.session_state[AUTH_NOTICE_KEY] = (
-            "warning",
-            "Oturum süresi doldu. Devam etmek için yeniden giriş yapın.",
+        _forget_session()
+        state[AUTH_NOTICE_KEY] = (
+            "warning", "Oturum süresi doldu. Devam etmek için yeniden giriş yapın."
         )
         return None
-    st.session_state[AUTH_SESSION_KEY] = refreshed
+    _store_session(refreshed)
     return refreshed
 
 
@@ -231,10 +258,10 @@ def _handle_auth_submission(mode: str, password_key: str) -> None:
                         "Doğrulama e-postası gönderilmiş olabilir. E-postanızı doğruladıktan sonra giriş yapın.",
                     )
                 else:
-                    st.session_state[AUTH_SESSION_KEY] = session
+                    _store_session(session)
                     notice = ("success", "Hesabınız oluşturuldu ve giriş yapıldı.")
             else:
-                st.session_state[AUTH_SESSION_KEY] = sign_in(email, password)
+                _store_session(sign_in(email, password))
                 notice = ("success", "Giriş yapıldı.")
         except AuthError as exc:
             notice = ("error", str(exc))
@@ -259,22 +286,38 @@ def _handle_sign_out() -> None:
                 "warning",
                 "Bu oturum uygulamadan kaldırıldı; Supabase bağlantısı olmadığı için sunucu oturumu iptal edilemedi.",
             )
-    st.session_state.pop(AUTH_SESSION_KEY, None)
-    st.session_state[AUTH_CLEAR_COOKIE_KEY] = True
+    _forget_session()
     st.session_state[AUTH_NOTICE_KEY] = notice
 
 
 def render_auth_sidebar() -> None:
     import extra_streamlit_components as stx
 
-    cookie_manager = stx.CookieManager(key=AUTH_COOKIE_COMPONENT_KEY)
-    session = get_auth_session(refresh_token=cookie_manager.get(AUTH_REFRESH_COOKIE))
-    if st.session_state.pop(AUTH_CLEAR_COOKIE_KEY, False):
-        cookie_manager.delete(AUTH_REFRESH_COOKIE)
+    state = st.session_state
+    state[AUTH_SIDEBAR_ACTIVE] = True
+    existing = state.get(AUTH_SESSION_KEY) or {}
+    expires = int(existing.get("expires_at") or 0)
+    # Remount the reader before expiry. Its initial component value can be
+    # stale if another tab has already rotated the browser's refresh token.
+    key = AUTH_COOKIE_COMPONENT_KEY
+    if state.get(AUTH_RETRY_AT):
+        key = f"{key}_retry_{state[AUTH_RETRY_AT]}"
+    elif existing and expires <= time.time() + 60:
+        key = f"{key}_{expires}"
+    cookie_manager = stx.CookieManager(key=key)
+    browser_cookie = cookie_manager.get(AUTH_REFRESH_COOKIE)
+    session = get_auth_session(refresh_token=browser_cookie or "")
+    if state.pop(AUTH_CLEAR_COOKIE_KEY, False):
+        # CookieManager.delete sends the browser command before deleting its
+        # local dictionary entry, which may not have arrived on this rerun.
+        try:
+            cookie_manager.delete(AUTH_REFRESH_COOKIE)
+        except KeyError:
+            pass
         session = None
-    elif session:
+    elif session and not state.get(AUTH_COOKIE_SYNCED):
         serialized_session = _serialize_auth_cookie(session)
-        if cookie_manager.get(AUTH_REFRESH_COOKIE) != serialized_session:
+        if browser_cookie != serialized_session:
             cookie_manager.set(
                 AUTH_REFRESH_COOKIE,
                 serialized_session,
@@ -283,6 +326,7 @@ def render_auth_sidebar() -> None:
                 secure=True,
                 same_site="strict",
             )
+        state[AUTH_COOKIE_SYNCED] = True
     with st.sidebar:
         with st.container(border=True):
             st.subheader("Hesap")
