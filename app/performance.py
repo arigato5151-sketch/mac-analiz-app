@@ -120,14 +120,41 @@ def load_iddaa_market_history(records: list[dict[str, Any]]) -> tuple[list[dict[
     return enriched, True
 
 
-@st.cache_data(ttl=900, show_spinner="Zaman damgalı gölge tahminler yükleniyor…")
+@st.cache_data(ttl=900, max_entries=8, show_spinner="Tahmin anındaki oranlar doğrulanıyor…")
+def load_snapshot_prices(keys: tuple[tuple[int, str], ...]) -> dict[tuple[int, str], dict[str, list[float]]]:
+    """Rebuild comparable prices only from the exact fixture and capture used by the model."""
+    prices = {}
+    db = get_db()
+    for offset in range(0, len(keys), 80):
+        batch = set(keys[offset : offset + 80])
+        ids = sorted({str(match_id) for match_id, _ in batch})
+        timestamps = sorted({timestamp for _, timestamp in batch})
+        quotes = db.select_all(
+            "odds_quote_history",
+            columns="match_id,captured_at,odds",
+            filters={
+                "bookmaker": "eq.iddaa.com",
+                "match_id": f"in.({','.join(ids)})",
+                "captured_at": f"in.({','.join(timestamps)})",
+            },
+            order="id.asc",
+        )
+        # Two IN clauses also return cross-pairs. Never use another poll's price.
+        for quote in quotes:
+            key = (int(quote["match_id"]), quote["captured_at"])
+            if key in batch:
+                prices[key] = iddaa_fair_probabilities(quote["odds"])
+    return prices
+
+
+@st.cache_data(ttl=900, max_entries=8, show_spinner="Zaman damgalı tahminler yükleniyor…")
 def load_forecast_evaluation_results(
     start_day: date,
     end_day: date,
     model_version: str | None = None,
     league_ids: tuple[int, ...] | None = None,
 ) -> list[dict[str, Any]]:
-    """Load completed shadow forecasts with odds known at capture time."""
+    """Load completed forecasts, retaining only non-future quote references."""
     if start_day > end_day:
         raise ValueError("Performance start date must not be after end date")
     start = datetime.combine(start_day, time.min, tzinfo=ISTANBUL).astimezone(timezone.utc)
@@ -151,28 +178,34 @@ def load_forecast_evaluation_results(
         "forecast_evaluation_results",
         columns=(
             "match_id,model_version,horizon_key,captured_at,predicted_at,match_date,lead_minutes,"
-            "odds_captured_at,iddaa_market_probabilities,league_id,league_name,season,actual_result,"
+            "odds_captured_at,league_id,league_name,season,actual_result,"
             "over_2_5_actual,btts_actual,prob_home_win,prob_draw,prob_away_win,prob_over_2_5,prob_btts"
         ),
         filters=filters,
-        order="match_date.asc,match_id.asc,horizon_key.asc",
+        order="match_date.asc,match_id.asc,model_version.asc,horizon_key.asc",
     )
     for record in records:
-        record["iddaa_market_probs"] = record.pop("iddaa_market_probabilities", {}) or {}
+        odds_at = pd.to_datetime(record.get("odds_captured_at"), utc=True, errors="coerce")
+        prediction_at = pd.to_datetime(record.get("predicted_at"), utc=True, errors="coerce")
+        if pd.isna(odds_at) or pd.isna(prediction_at) or odds_at > prediction_at:
+            record["odds_captured_at"] = None
     return records
+
+
+def _brier(probabilities: list[float], actual: int) -> float:
+    """Binary Brier uses one event, multiclass Brier sums all outcomes."""
+    if len(probabilities) == 2:
+        return (probabilities[0] - float(actual == 0)) ** 2
+    return sum((p - float(i == actual)) ** 2 for i, p in enumerate(probabilities))
 
 
 @st.cache_data(ttl=900, max_entries=16, show_spinner=False)
 def model_vs_iddaa_rows(records: list[dict[str, Any]]) -> tuple[pd.DataFrame, int]:
     """Compare model and de-vig IdDaa probabilities on identical observations."""
     definitions = {
-        "Maç sonucu (1X2)": (
-            ("prob_home_win", "prob_draw", "prob_away_win"),
-            ("home_win", "draw", "away_win"),
-            ("home", "draw", "away"),
-        ),
-        "Toplam gol 2,5 üst": (("prob_over_2_5",), ("over_2_5",), ("over",)),
-        "Karşılıklı gol (KG Var)": (("prob_btts",), ("btts",), ("yes",)),
+        "Maç sonucu (1X2)": (("prob_home_win", "prob_draw", "prob_away_win"), "actual_result"),
+        "Toplam gol 2,5 üst": (("prob_over_2_5",), "over_2_5_actual"),
+        "Karşılıklı gol (KG Var)": (("prob_btts",), "btts_actual"),
     }
     observations: dict[str, list[tuple[list[float], list[float], int]]] = {key: [] for key in definitions}
     matched_matches: set[int] = set()
@@ -180,29 +213,27 @@ def model_vs_iddaa_rows(records: list[dict[str, Any]]) -> tuple[pd.DataFrame, in
         market_probs = record.get("iddaa_market_probs") or {}
         actual_result = str(record.get("actual_result") or "").casefold()
         actual_result = {"home": "home_win", "1": "home_win", "away": "away_win", "2": "away_win", "x": "draw"}.get(actual_result, actual_result)
-        for market, (model_fields, actual_fields, odds_keys) in definitions.items():
+        for market, (model_fields, actual_field) in definitions.items():
             market_odds = market_probs.get(market)
-            if not isinstance(market_odds, list) or len(market_odds) != len(odds_keys):
+            if market == "Maç sonucu (1X2)" and market_odds is None:
+                market_odds = market_probs.get("1X2")
+            if not isinstance(market_odds, list):
                 continue
             try:
                 market_odds = [float(value) for value in market_odds]
                 if len(model_fields) > 1:
                     model = [float(record.get(field)) for field in model_fields]
-                    actual_name = actual_result
+                    actual_index = ("home_win", "draw", "away_win").index(actual_result)
                 else:
                     probability = float(record.get(model_fields[0]))
                     model = [probability, 1 - probability]
-                    actual = record.get(f"{actual_fields[0]}_actual")
+                    actual = record.get(actual_field)
                     if not isinstance(actual, bool):
                         continue
-                    actual_name = odds_keys[0] if actual else ("under" if odds_keys[0] == "over" else "no")
-                actual_name = {"over_2_5": "over", "btts": "yes"}.get(actual_name, actual_name)
-                actual_index = actual_fields.index(actual_name) if len(actual_fields) > 1 else 0
+                    actual_index = 0 if actual else 1
                 if len(model) != len(market_odds) or not all(math.isfinite(p) and 0 <= p <= 1 for p in model + market_odds):
                     continue
-                if len(actual_fields) == 1:
-                    actual_index = 0 if actual else 1
-                if actual_index >= len(model):
+                if any(abs(sum(probs) - 1) > 0.001 for probs in (model, market_odds)):
                     continue
                 observations[market].append((model, market_odds, actual_index))
                 if record.get("match_id") is not None:
@@ -213,8 +244,8 @@ def model_vs_iddaa_rows(records: list[dict[str, Any]]) -> tuple[pd.DataFrame, in
     for market, values in observations.items():
         if not values:
             continue
-        model_brier = sum(sum((p - float(i == actual)) ** 2 for i, p in enumerate(model)) for model, _, actual in values) / len(values)
-        odds_brier = sum(sum((p - float(i == actual)) ** 2 for i, p in enumerate(odds)) for _, odds, actual in values) / len(values)
+        model_brier = sum(_brier(model, actual) for model, _, actual in values) / len(values)
+        odds_brier = sum(_brier(odds, actual) for _, odds, actual in values) / len(values)
         model_loss = sum(-math.log(max(1e-15, model[actual])) for model, _, actual in values) / len(values)
         odds_loss = sum(-math.log(max(1e-15, odds[actual])) for _, odds, actual in values) / len(values)
         rows.append({"Pazar": market, "Eşleşen örnek": len(values), "Model Brier": model_brier, "IdDaa Brier": odds_brier, "Brier farkı (model − IdDaa)": model_brier - odds_brier, "Model log-loss": model_loss, "IdDaa log-loss": odds_loss, "Log-loss farkı (model − IdDaa)": model_loss - odds_loss})
@@ -225,7 +256,7 @@ def model_vs_iddaa_rows(records: list[dict[str, Any]]) -> tuple[pd.DataFrame, in
 def segmented_core_market_rows(records: list[dict[str, Any]]) -> dict[str, pd.DataFrame]:
     """Report core probability metrics grouped by league, season, and lead time."""
     group_fields = ("Lig", "Sezon", "Tahmin ufku")
-    observations: dict[tuple[str, str, str, str], list[tuple[list[float], int]]] = {}
+    observations: dict[tuple[str, str, str], list[tuple[list[float], int]]] = {}
     for record in records:
         kickoff = pd.to_datetime(record.get("match_date"), utc=True, errors="coerce")
         predicted_at = pd.to_datetime(record.get("predicted_at"), utc=True, errors="coerce")
@@ -251,7 +282,8 @@ def segmented_core_market_rows(records: list[dict[str, Any]]) -> dict[str, pd.Da
             result_probs = [float(record.get(key)) for key in ("prob_home_win", "prob_draw", "prob_away_win")]
             actual_index = result_keys.index(actual_result)
             if all(math.isfinite(p) and 0 <= p <= 1 for p in result_probs):
-                observations.setdefault((*groups, "Maç sonucu (1X2)"), []).append((result_probs, actual_index))
+                for field, group in zip(group_fields, groups):
+                    observations.setdefault((field, group, "Maç sonucu (1X2)"), []).append((result_probs, actual_index))
         except (TypeError, ValueError):
             pass
         for prefix, label in (("over_2_5", "Toplam gol 2,5 üst"), ("btts", "Karşılıklı gol (KG Var)")):
@@ -259,37 +291,31 @@ def segmented_core_market_rows(records: list[dict[str, Any]]) -> dict[str, pd.Da
                 probability = float(record.get(f"prob_{prefix}"))
                 actual = record.get(f"{prefix}_actual")
                 if isinstance(actual, bool) and math.isfinite(probability) and 0 <= probability <= 1:
-                    observations.setdefault((*groups, label), []).append(([probability, 1 - probability], 0 if actual else 1))
+                    for field, group in zip(group_fields, groups):
+                        observations.setdefault((field, group, label), []).append(([probability, 1 - probability], 0 if actual else 1))
             except (TypeError, ValueError):
                 continue
 
-    rows: list[dict[str, Any]] = []
-    for (league, season, horizon, market), values in observations.items():
-        if market == "Maç sonucu (1X2)":
-            calibration_pairs = [
-                (max(probabilities), float(max(range(3), key=probabilities.__getitem__) == actual))
-                for probabilities, actual in values
-            ]
-        else:
-            calibration_pairs = [(probabilities[0], float(actual == 0)) for probabilities, actual in values]
-        rows.append({
-            "Lig": league,
-            "Sezon": season,
-            "Tahmin ufku": horizon,
+    rows = {field: [] for field in group_fields}
+    for (field, group, market), values in observations.items():
+        calibration_pairs = [
+            (max(probs), float(probs.index(max(probs)) == actual))
+            for probs, actual in values
+        ]
+        rows[field].append({
+            field: group,
             "Pazar": market,
             "Örnek": len(values),
-            "Brier": sum(sum((probability - float(index == actual)) ** 2 for index, probability in enumerate(probs)) for probs, actual in values) / len(values),
+            "Brier": sum(_brier(probs, actual) for probs, actual in values) / len(values),
             "Log-loss": sum(-math.log(max(1e-15, probs[actual])) for probs, actual in values) / len(values),
             "Kalibrasyon hatası": _expected_calibration_error(calibration_pairs),
         })
-    frame = pd.DataFrame(rows)
-    if frame.empty:
-        return {field: frame for field in group_fields}
     return {
-        "Lig": frame.drop(columns=["Sezon", "Tahmin ufku"]).sort_values(["Lig", "Pazar"]).reset_index(drop=True),
-        "Sezon": frame.drop(columns=["Lig", "Tahmin ufku"]).sort_values(["Sezon", "Pazar"]).reset_index(drop=True),
-        "Tahmin ufku": frame.drop(columns=["Lig", "Sezon"]).sort_values(["Tahmin ufku", "Pazar"]).reset_index(drop=True),
+        field: pd.DataFrame(values).sort_values([field, "Pazar"], ignore_index=True)
+        if values else pd.DataFrame()
+        for field, values in rows.items()
     }
+
 
 @st.cache_data(ttl=900, max_entries=16, show_spinner=False)
 def market_performance_rows(records: list[dict[str, Any]]) -> pd.DataFrame:
@@ -324,7 +350,9 @@ def market_performance_rows(records: list[dict[str, Any]]) -> pd.DataFrame:
                 brier = float(stored_brier) if stored_brier is not None else None
             except (TypeError, ValueError):
                 continue
-            if isinstance(actual, bool) and isinstance(correct, bool) and math.isfinite(p) and 0 <= p <= 1:
+            if isinstance(actual, bool) and math.isfinite(p) and 0 <= p <= 1:
+                if not isinstance(correct, bool):
+                    correct = (p >= 0.5) == actual
                 loss = -math.log(max(1e-15, p if actual else 1 - p))
                 observations.setdefault(label, []).append((max(p, 1 - p), correct, brier if brier is not None else (p - float(actual)) ** 2, loss))
 
@@ -419,7 +447,68 @@ def market_performance_rows(records: list[dict[str, Any]]) -> pd.DataFrame:
         })
     return pd.DataFrame(rows).sort_values("Pazar").reset_index(drop=True) if rows else pd.DataFrame()
 
+def latest_pre_match_records(
+    records: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Keep one forecast per fixture after version and horizon filtering."""
+    latest: dict[int, tuple[pd.Timestamp, dict[str, Any]]] = {}
+    for row in records:
+        predicted = pd.to_datetime(row.get("predicted_at"), utc=True, errors="coerce")
+        kickoff = pd.to_datetime(row.get("match_date"), utc=True, errors="coerce")
+        if row.get("match_id") is None or pd.isna(predicted) or pd.isna(kickoff) or predicted >= kickoff:
+            continue
+        match_id = int(row["match_id"])
+        if match_id not in latest or predicted > latest[match_id][0]:
+            latest[match_id] = (predicted, row)
+    return [row for _, row in latest.values()]
+
+
 def render_performance() -> None:
+    source = st.radio(
+        "Tahmin kaynağı", ["Güncel tahminler", "Eski model arşivi"], horizontal=True
+    )
+    if source == "Eski model arşivi":
+        _render_archive_performance()
+        return
+    today = datetime.now(ISTANBUL).date()
+    left, right = st.columns(2)
+    start = left.date_input("Başlangıç", today - timedelta(days=29), format="DD.MM.YYYY", key="forecast_start")
+    end = right.date_input("Bitiş", today, format="DD.MM.YYYY", key="forecast_end")
+    if start > end:
+        st.warning("Başlangıç tarihi bitiş tarihinden sonra olamaz.")
+        return
+    try:
+        records = load_forecast_evaluation_results(start, end)
+    except Exception as exc:
+        st.error(f"Zaman damgalı tahminler yüklenemedi: {exc}")
+        return
+    if not records:
+        st.info("Seçilen dönemde sonuçlanmış maçlara ait tahmin bulunamadı.")
+        return
+    versions = sorted({row["model_version"] for row in records}, reverse=True)
+    leagues = sorted({row["league_name"] for row in records if row.get("league_name")})
+    horizons = {"Son tahmin": None, "0–1 saat": "0_1h", "1–6 saat": "1_6h",
+                "6–24 saat": "6_24h", "24 saatten fazla": "24h_plus"}
+    model_col, league_col, horizon_col = st.columns(3)
+    production = "Tüm üretim sürümleri"
+    version = model_col.selectbox("Model sürümü", [production, *versions], key="forecast_version")
+    league = league_col.selectbox("Lig", ["Tüm ligler", *leagues], key="forecast_league")
+    horizon = horizons[horizon_col.selectbox("Tahmin ufku", list(horizons), key="forecast_horizon")]
+    included_versions = {v for v in versions if "_shadow_" not in v} if version == production else {version}
+    selected = latest_pre_match_records([
+        row for row in records
+        if row["model_version"] in included_versions
+        and (league == "Tüm ligler" or row.get("league_name") == league)
+        and (horizon is None or row["horizon_key"] == horizon)
+    ])
+    st.caption(
+        "Her maç için seçilen aralıktaki son maç öncesi tahmin sayılır. "
+        "Üretim sürümleri xG gölge modellerini içermez. Gölge modellerini ayrı seçebilirsiniz."
+    )
+    _render_metrics(selected, start, end, archived=False)
+
+
+def _render_archive_performance() -> None:
     try:
         filter_options = load_evaluated_prediction_filter_options()
     except Exception as exc:
@@ -488,6 +577,12 @@ def render_performance() -> None:
     except Exception as exc:
         st.error(f"Tahmin performansı yüklenemedi: {exc}")
         return
+    _render_metrics(selected, start_day, end_day, archived=True)
+
+
+def _render_metrics(
+    selected: list[dict[str, Any]], start_day: date, end_day: date, *, archived: bool
+) -> None:
     if not selected:
         st.info("Seçilen dönemde ölçülebilir pazar tahmini bulunamadı.")
         return
@@ -506,7 +601,7 @@ def render_performance() -> None:
         "toplu oran karar başına eşit ağırlıklıdır ve bahis getirisi değildir. "
         "Başarı oranının %95 aralığı Wilson güven aralığıdır; küçük örneklemde belirsizlik artar. "
         "Sabit baz log-loss, 1X2 için üç eşit olasılık, ikili marketler için %50 olasılık kullanır. "
-        "Kârlılık hesabı için bu maçlarla eşleştirilmiş tarihsel oran kaydı bulunmadığından ROI gösterilmiyor."
+        "Bu ölçümlerden yatırım getirisi hesaplanamaz."
     )
     st.dataframe(
         table,
@@ -544,113 +639,42 @@ def render_performance() -> None:
                 )
     st.caption("Tahmin ufku, tahminin kaydedildiği an ile maç başlangıcı arasındaki süredir. ‘Sezon bilinmiyor’ satırları sezon alanı eski maç kayıtlarında bulunmadığı için oluşabilir; bu kayıtlar takvim yılına göre tahmin edilmez.")
     st.markdown("#### Model ile tahmin anındaki IdDaa piyasası")
-    st.caption(
-        "Tarihsel oranlar bu karşılaştırma istendiğinde yüklenir; ana performans ölçümleri "
-        "oran arşivinin yüklenmesini beklemez."
-    )
-    if st.button("Tahmin öncesi oran karşılaştırmasını yükle", key="load_performance_market_comparison"):
-        st.session_state["performance_market_comparison_requested"] = True
-    if st.session_state.get("performance_market_comparison_requested"):
+    if archived:
+        st.caption("Tarihsel oranlar bu karşılaştırma istendiğinde yüklenir.")
+        if st.button("Tahmin öncesi oran karşılaştırmasını yükle", key="load_performance_market_comparison"):
+            st.session_state["performance_market_comparison_requested"] = True
+        if not st.session_state.get("performance_market_comparison_requested"):
+            return
         comparison_records, history_available = load_iddaa_market_history(selected)
         if not history_available:
-            st.info("Tarihsel oran kayıtlarına şu an erişilemiyor; karşılaştırma oluşturulamadı.")
-        else:
-            comparison, covered_matches = model_vs_iddaa_rows(comparison_records)
-            st.caption(
-                f"Aynı maç ve pazarlar karşılaştırılır; yalnızca tahmin zamanında veya öncesinde yakalanmış IdDaa oranları kullanılır. "
-                f"Oran kapsamı: {covered_matches}/{len({int(row['match_id']) for row in selected if row.get('match_id') is not None})} maç. "
-                "Oranların marjı her markette normalize edilmiştir. Fark sütunlarında negatif değer model lehinedir; bu ölçüler bahis getirisi değildir."
-            )
-            if comparison.empty:
-                st.info("Seçili maçlarda tahmin zamanından önce yakalanmış, karşılaştırılabilir IdDaa oranı bulunamadı.")
-            else:
-                st.dataframe(
-                    comparison,
-                    width="stretch",
-                    hide_index=True,
-                    column_config={
-                        "Model Brier": st.column_config.NumberColumn(format="%.3f"),
-                        "IdDaa Brier": st.column_config.NumberColumn(format="%.3f"),
-                        "Brier farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
-                        "Model log-loss": st.column_config.NumberColumn(format="%.3f"),
-                        "IdDaa log-loss": st.column_config.NumberColumn(format="%.3f"),
-                        "Log-loss farkı (model − IdDaa)": st.column_config.NumberColumn(format="%.3f"),
-                    },
-                )
-    st.markdown("#### Zaman damgalı gölge tahminler")
-    try:
-        shadow_records = load_forecast_evaluation_results(
-            start_day,
-            end_day,
-            model_version=None,
-            league_ids=selected_league_ids,
+            st.info("Tarihsel oran kayıtlarına şu an erişilemiyor.")
+            return
+    else:
+        keys = tuple(
+            (int(row["match_id"]), row["odds_captured_at"])
+            for row in selected if row.get("odds_captured_at")
         )
-    except Exception as exc:
-        st.info(f"Zaman damgalı değerlendirme kayıtları henüz kullanılamıyor: {exc}")
-        return
-    if not shadow_records:
-        st.info("Gölge değerlendirme kayıtları, yeni zaman damgalı tahminler maçları tamamlandıktan sonra burada görünür.")
-        return
-    shadow_model_versions = sorted(
-        {str(row.get("model_version")) for row in shadow_records if row.get("model_version")}
-    )
-    if not shadow_model_versions:
-        st.info("Gölge tahmin kayıtlarında model sürümü bulunamadı.")
-        return
-
-    def _shadow_model_label(version: str) -> str:
-        if version.endswith("_xg_shadow_v1"):
-            return "xG gölge adayı · v1"
-        if version == "form_poisson_ai_v20":
-            return "Üretim Poisson modeli · kontrol"
-        return version
-
-    selected_shadow_version = st.selectbox(
-        "Gölge model sürümü",
-        options=shadow_model_versions,
-        format_func=_shadow_model_label,
-        key="shadow_evaluation_model_version",
-    )
-    shadow_records = [
-        row for row in shadow_records
-        if str(row.get("model_version")) == selected_shadow_version
-    ]
-    shadow_matches = len({int(row["match_id"]) for row in shadow_records if row.get("match_id") is not None})
+        try:
+            prices = load_snapshot_prices(keys)
+        except Exception:
+            st.info("Tahmin anındaki oranlar doğrulanamadı. Karşılaştırma şu an kullanılamıyor.")
+            return
+        comparison_records = [
+            row | {"iddaa_market_probs": prices.get((int(row["match_id"]), row.get("odds_captured_at")), {})}
+            for row in selected
+        ]
+        st.caption("Yalnızca tahmindeki maç ve oran kayıt zamanı ile birebir eşleşen pazarlar gösterilir.")
+    comparison, covered_matches = model_vs_iddaa_rows(comparison_records)
     st.caption(
-        f"{len(shadow_records):,} ufuk kaydı · {shadow_matches:,} maç. Her maç ve ufuk için en son gölge tahmin saklanır. "
-        "Oranlar tahmin anında veya öncesinde yakalanmış kayıtla eşleşir; sonradan oluşan oranlar kullanılmaz."
+        f"Aynı maç ve pazarlar karşılaştırılır; yalnızca tahmin zamanında veya öncesinde yakalanmış IdDaa oranları kullanılır. "
+        f"Oran kapsamı: {covered_matches}/{len({int(row['match_id']) for row in selected if row.get('match_id') is not None})} maç. "
+        "Oranların marjı her markette normalize edilmiştir. Fark sütunlarında negatif değer model lehinedir; bu ölçüler bahis getirisi değildir."
     )
-    if selected_shadow_version.endswith("_xg_shadow_v1"):
-        st.caption(
-            "xG adayı, ligde en az 30 eşleşmiş xG kaydı ve iki takımın son beş maçında en az üç xG kaydı varsa üretilir. "
-            "Bu sürüm canlı maç tahminini değiştirmez."
-        )
-    shadow_segments = segmented_core_market_rows(shadow_records)
-    shadow_tabs = st.tabs(["Lig · gölge", "Sezon · gölge", "Ufuk · gölge"])
-    for tab, key in zip(shadow_tabs, ("Lig", "Sezon", "Tahmin ufku")):
-        with tab:
-            shadow_table = shadow_segments[key]
-            if shadow_table.empty:
-                st.info("Bu kırılımda henüz tamamlanmış gölge tahmin bulunmuyor.")
-            else:
-                st.dataframe(
-                    shadow_table,
-                    width="stretch",
-                    hide_index=True,
-                    column_config={
-                        "Brier": st.column_config.NumberColumn(format="%.3f"),
-                        "Log-loss": st.column_config.NumberColumn(format="%.3f"),
-                        "Kalibrasyon hatası": st.column_config.NumberColumn(format="%.3f"),
-                    },
-                )
-    shadow_comparison, shadow_covered = model_vs_iddaa_rows(shadow_records)
-    st.markdown("##### Gölge tahmin · IdDaa karşılaştırması")
-    st.caption(f"Tahmin öncesi IdDaa oranı bulunan gölge örnekler: {shadow_covered}/{shadow_matches} maç.")
-    if shadow_comparison.empty:
-        st.info("Eşleşmiş gölge tahmin ve tahmin öncesi IdDaa oranı henüz oluşmadı.")
+    if comparison.empty:
+        st.info("Seçili maçlarda tahmin zamanından önce yakalanmış, karşılaştırılabilir IdDaa oranı bulunamadı.")
     else:
         st.dataframe(
-            shadow_comparison,
+            comparison,
             width="stretch",
             hide_index=True,
             column_config={

@@ -5,7 +5,7 @@ COUNTRY_NAMES_TR = {
     "Brazil": "Brezilya", "England": "İngiltere", "France": "Fransa",
     "Germany": "Almanya", "Italy": "İtalya", "Netherlands": "Hollanda",
     "Portugal": "Portekiz", "Russia": "Rusya", "Saudi-Arabia": "Suudi Arabistan",
-    "Spain": "İspanya", "Switzerland": "İsviçre", "Turkey": "Türkiye",
+    "Scotland": "İskoçya", "Spain": "İspanya", "Switzerland": "İsviçre", "Turkey": "Türkiye",
     "USA": "ABD", "World": "Uluslararası",
 }
 LEAGUE_NAMES_TR = {

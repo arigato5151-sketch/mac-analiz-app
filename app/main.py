@@ -36,10 +36,13 @@ from app.forecast import (
 from app.performance import (
     load_evaluated_prediction_filter_options,
     load_evaluated_prediction_results,
+    load_forecast_evaluation_results,
+    load_iddaa_market_history,
+    load_snapshot_prices,
     render_performance,
 )
 from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
-from app.market_mapping import is_compound_selection, standard_market_price, total_goals_outcome
+from app.market_mapping import full_time_market, is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
     coupon_market_key,
     confirmed_lineup_context,
@@ -287,14 +290,14 @@ def quote_selection_model_probability(
     if any(word in market_name for word in ("karsilikli", "both teams", "kg")):
         probability = forecast["btts"]
         return probability if any(word in label for word in ("var", "evet", "yes")) else 1 - probability if any(word in label for word in ("yok", "hayir", "no")) else None
-    if any(word in label.replace(" ", "") for word in ("1x", "x2", "12")):
+    if full_time_market(market) == "double_chance" and label.replace(" ", "") in {"1x", "x2", "12"}:
         code = label.replace(" ", "")
         return {"1x": forecast["home_win"] + forecast["draw"], "x2": forecast["draw"] + forecast["away_win"], "12": forecast["home_win"] + forecast["away_win"]}.get(code)
     outcomes = {
         ("x" if str(item.get("name", "")).casefold().strip() == "0" else str(item.get("name", "")).casefold().strip().replace("ı", "i").replace("ş", "s").replace("ü", "u").replace("ö", "o").replace("ç", "c").replace("ğ", "g"))
         for item in market.get("selections", [])
     }
-    if outcomes.issubset({"1", "x", "2"}) and len(outcomes) >= 2 and label in {"1", "x", "2"}:
+    if full_time_market(market) == "result" and outcomes == {"1", "x", "2"} and label in outcomes:
         return {"1": forecast["home_win"], "x": forecast["draw"], "2": forecast["away_win"]}[label]
 
     selection_line = re.search(r"(\d+)\s*[-–:]\s*(\d+)", label)
@@ -431,9 +434,9 @@ def render_model_forecast(
                     "market": market["name"],
                 }
                 continue
-            elif any(term in label.replace(" ", "") for term in ("1x", "x2", "12")):
+            elif full_time_market(market) == "double_chance" and label in {"1x", "x2", "12"}:
                 category, line_key = "double_chance", label.replace(" ", "")
-            elif label in {"1", "x", "2"}:
+            elif label in {"1", "x", "2"} and full_time_market(market) == "result":
                 category, line_key = "result", label
             elif (
                 any(term in market_context for term in ("gol", "goal", "alt/ust", "over/under", "toplam"))
@@ -1000,8 +1003,12 @@ def render_analysis(
     if league_filter != "Tüm ligler":
         filtered = filtered[filtered["league_label"] == league_filter]
     if search.strip():
-        q = search.strip().casefold()
-        filtered = filtered[filtered["home_name"].str.casefold().str.contains(q) | filtered["away_name"].str.casefold().str.contains(q)]
+        normalize_i = str.maketrans({"İ": "i", "ı": "i"})
+        q = search.strip().translate(normalize_i).casefold()
+        filtered = filtered[
+            filtered["home_name"].str.translate(normalize_i).str.casefold().str.contains(q, regex=False, na=False)
+            | filtered["away_name"].str.translate(normalize_i).str.casefold().str.contains(q, regex=False, na=False)
+        ]
     if coverage == "Oranı olanlar":
         filtered = filtered[filtered["id"].map(lambda x: int(x) in latest)]
     elif coverage == "Oranı olmayanlar":
@@ -1054,24 +1061,12 @@ def render_analysis(
             cached_analysis = _cached_analysis_for_match(cached_record, row)
             raw_odds_quote = row.get("iddaa_odds_quote")
             odds_quote = raw_odds_quote if isinstance(raw_odds_quote, dict) else {}
-            odds_revision_payload = {
-                "captured_at": odds_quote.get("captured_at"),
-                "source_updated_at": odds_quote.get("source_updated_at"),
-                "odds": odds_quote.get("odds"),
-            }
-            odds_revision = hashlib.sha256(
-                json.dumps(
-                    odds_revision_payload,
-                    ensure_ascii=False,
-                    sort_keys=True,
-                    separators=(",", ":"),
-                ).encode("utf-8")
-            ).hexdigest()
+            odds_revision = iddaa_odds_revision(odds_quote)
             commentary_has_current_odds = (
                 cached_analysis is not None
                 and cached_analysis.get("commentary_odds_revision") == odds_revision
             )
-            if cached_analysis is not None and not commentary_has_current_odds:
+            if cached_analysis and cached_analysis.get("ai_analysis") and not commentary_has_current_odds:
                 st.caption(
                     "Oranlar AI yorumu oluşturulduktan sonra güncellenmiş; yorumdaki oran bilgisi güncel olmayabilir."
                 )
@@ -1083,7 +1078,9 @@ def render_analysis(
                     for column in ("id", "league_id", "home_team_id", "away_team_id", "home_score", "away_score", "home_halftime_score", "away_halftime_score", "home_corners", "away_corners", "home_shots", "away_shots", "home_shots_on_target", "away_shots_on_target", "home_possession", "away_possession"):
                         if column in history:
                             history[column] = pd.to_numeric(history[column], errors="coerce")
-                st.caption(f"Analiz gece önceden hesaplandı · {cached_record.get('calculated_at', '')}")
+                calculated_at = pd.to_datetime(cached_record.get("calculated_at"), utc=True, errors="coerce")
+                if pd.notna(calculated_at):
+                    st.caption(f"Analiz zamanı · {calculated_at.tz_convert(ISTANBUL):%d.%m.%Y %H:%M} (İstanbul)")
             else:
                 try:
                     history_data = load_league_match_history(int(row["league_id"]))
@@ -1139,7 +1136,8 @@ def render_analysis(
                 st.caption(f"Önceki maç kadro verisi alınamadı: {exc}")
             meta, status_col = st.columns([4, 1])
             meta.caption(row["league_name"])
-            status_col.caption(str(row.get("status", "")).replace("_", " ").title())
+            status = str(row.get("status") or "")
+            status_col.caption("Planlandı" if status == "scheduled" else status.replace("_", " ").title())
             render_confirmed_lineups(row)
             model_forecast, _ = render_model_forecast(
                 row, history, [], precomputed=cached_analysis, show_details=False
@@ -1710,7 +1708,7 @@ def render_auto_coupon(
         commentary_odds_current = (
             cached.get("commentary_odds_revision") == iddaa_odds_revision(latest_quote)
         )
-        risk_selections = cached.get("ai_risk_selections")
+        risk_selections = cached.get("ai_risk_selections") if commentary_odds_current else {}
         if not isinstance(risk_selections, dict):
             risk_selections = {}
         home_name, away_name = str(row["home_name"]), str(row["away_name"])
@@ -2262,6 +2260,12 @@ if __name__ == '__main__':
             load_completed_match_history.clear()
             load_evaluated_prediction_filter_options.clear()
             load_evaluated_prediction_results.clear()
+            load_forecast_evaluation_results.clear()
+            load_iddaa_market_history.clear()
+            load_snapshot_prices.clear()
+            load_ai_coupon_runs.clear()
+            load_ai_coupon_market_keys.clear()
+            load_ai_coupon_learning_summary.clear()
             load_ai_coupon_history.clear()
             load_league_match_history.clear()
             load_recent_team_matches.clear()

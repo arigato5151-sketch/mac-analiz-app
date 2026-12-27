@@ -8,6 +8,8 @@ import re
 import unicodedata
 from typing import Any
 
+from app.market_mapping import full_time_market, standard_market_price
+
 
 _TOTAL_MARKET = re.compile(r"^(\d+(?:,\d+)?) gol (üst|alt)$", re.IGNORECASE)
 _EXACT_SCORE = re.compile(r"^Tam skor (\d+)[–-](\d+)$", re.IGNORECASE)
@@ -199,44 +201,30 @@ def coupon_selection_odds(
     for market in payload.get("markets", []):
         if not isinstance(market, dict):
             continue
-        market_name = normalize(market.get("market_name"))
+        category = full_time_market(market)
         selections = market.get("selections", [])
         if not isinstance(selections, list):
             continue
-        names = {normalize(item.get("name") or item.get("id")) for item in selections if isinstance(item, dict)}
-
-        expected_names: set[str]
-        if kind == "result":
-            if not ("mac sonucu" in market_name or names in ({"1", "x", "2"}, {"1", "0", "2"})):
+        if kind == "team_goals":
+            side = settlement.get("side")
+            if side not in ("home", "away") or category != f"{side}_goals":
                 continue
-            expected_names = {"1"} if outcome == "home" else {"2"} if outcome == "away" else {"x", "0"}
+        elif category != kind:
+            continue
+        if kind in {"total_goals", "team_goals"}:
+            if target_line is None or parse_line(market.get("line")) != target_line:
+                continue
+            expected_names = {"ust", "over"} if outcome == "ust" else {"alt", "under"}
+        elif kind == "result":
+            expected_names = {"home": {"1"}, "away": {"2"}, "draw": {"x", "0"}}.get(outcome, set())
         elif kind == "double_chance":
-            expected_names = {outcome}
-            if outcome not in names:
-                continue
-        elif kind == "total_goals":
-            market_line = parse_line(market.get("line"))
-            if target_line is not None and market_line is not None and market_line != target_line:
-                continue
-            if not ("alt" in names and "ust" in names) and not any(term in market_name for term in ("alt/ust", "alt ust", "over/under")):
-                continue
-            expected_names = {"ust", "over"} if outcome == "ust" else {"alt", "under"}
+            expected_names = {
+                "1x": {"1x", "1 ve 0", "0 ve 1"},
+                "x2": {"x2", "0 ve 2", "2 ve 0"},
+                "12": {"12", "1 ve 2", "2 ve 1"},
+            }.get(outcome, set())
         elif kind == "btts":
-            if "karsilikli gol" not in market_name and not names.intersection({"var", "yok", "evet", "hayir", "yes", "no"}):
-                continue
             expected_names = {"var", "evet", "yes"} if outcome == "yes" else {"yok", "hayir", "no"}
-        elif kind == "team_goals":
-            try:
-                market_id = str(market.get("market_id"))
-                side = str(settlement.get("side"))
-            except (TypeError, ValueError):
-                continue
-            if market_id not in ({"603"} if side == "home" else {"604"}):
-                continue
-            market_line = parse_line(market.get("line"))
-            if target_line is not None and market_line is not None and market_line != target_line:
-                continue
-            expected_names = {"ust", "over"} if outcome == "ust" else {"alt", "under"}
         else:
             return None
 
@@ -247,7 +235,7 @@ def coupon_selection_odds(
             if name not in expected_names:
                 continue
             try:
-                odds = float(selection.get("odds") or selection.get("display_odds"))
+                odds = standard_market_price(selection)
             except (TypeError, ValueError):
                 continue
             if math.isfinite(odds) and odds > 1:

@@ -33,6 +33,35 @@ def standard_market_price(selection: dict[str, Any]) -> float:
     return float(value)
 
 
+def full_time_market(market: dict[str, Any]) -> str | None:
+    """Identify full-time markets before matching identical selection labels."""
+    name = _normalize_label(market.get("market_name") or market.get("source_name") or market.get("name"))
+    code = str(market.get("sport_type") or ""), str(market.get("market_id") or "")
+    if any(token in name for token in ("yari", "half", "korner", "corner", "kart", "card", "handikap", "handicap")):
+        return None
+    if code in {("2", "603"), ("4", "203")}:
+        return "home_goals"
+    if code in {("2", "604"), ("4", "207")}:
+        return "away_goals"
+    if code in {("2", "88"), ("2", "100"), ("2", "77"), ("4", "47"), ("4", "625")}:
+        return None
+    if code in {("2", "92"), ("4", "129")} or "cifte sans" in name or "double chance" in name:
+        return "double_chance"
+    if any(token in name for token in ("ev sahibi", "deplasman", "home team", "away team")):
+        return None
+    if code in {("2", "101"), ("4", "14")} or any(
+        token in name for token in ("alt/ust", "alt ust", "over/under", "toplam gol", "total goals", "goal total")
+    ):
+        return "total_goals"
+    if any(token in name for token in ("karsilikli", "kg", "both teams")):
+        return "btts"
+    if market.get("line") in (None, "", 0, "0") and (
+        code in {("1", "1"), ("4", "4")} or name in {"mac sonucu", "match result", "1x2", "full time result"}
+    ):
+        return "result"
+    return None
+
+
 def iddaa_fair_probabilities(payload: Any) -> dict[str, list[float]]:
     """Extract de-vig full-time 1X2, O/U 2.5 and BTTS probabilities."""
     if not isinstance(payload, dict) or not isinstance(payload.get("markets"), list):
@@ -41,7 +70,9 @@ def iddaa_fair_probabilities(payload: Any) -> dict[str, list[float]]:
     for market in payload["markets"]:
         if not isinstance(market, dict) or not isinstance(market.get("selections"), list):
             continue
-        name = _normalize_label(market.get("market_name"))
+        kind = full_time_market(market)
+        if kind not in {"result", "total_goals", "btts"}:
+            continue
         line = str(market.get("line") or "").replace(",", ".")
         selections: dict[str, float] = {}
         for selection in market["selections"]:
@@ -49,7 +80,7 @@ def iddaa_fair_probabilities(payload: Any) -> dict[str, list[float]]:
                 continue
             label = _normalize_label(selection.get("name") or selection.get("id"))
             try:
-                odd = float(selection.get("odds", selection.get("display_odds")))
+                odd = standard_market_price(selection)
             except (TypeError, ValueError):
                 continue
             if not math.isfinite(odd) or odd <= 1:
@@ -71,18 +102,13 @@ def iddaa_fair_probabilities(payload: Any) -> dict[str, list[float]]:
             else:
                 continue
             selections[outcome] = 1 / odd
-        is_full_match = not any(token in name for token in ("ilk yari", "1. yari", "first half", "half time"))
-        is_match_result = is_full_match and any(token in name for token in ("mac sonucu", "match result", "1x2"))
-        is_match_total = is_full_match and any(
-            token in name for token in ("mac sonucu", "toplam gol", "total goals", "goal total")
-        ) and not any(token in name for token in ("ev sahibi", "deplasman", "home team", "away team", "korner", "corner"))
-        if is_match_result and {"home", "draw", "away"}.issubset(selections):
+        if kind == "result" and {"home", "draw", "away"}.issubset(selections):
             groups["1X2"] = {key: selections[key] for key in ("home", "draw", "away")}
         elif {"over", "under"}.issubset(selections) and (
-            is_match_total and (line in {"2.5", "2.50"} or "2.5" in name)
+            kind == "total_goals" and line in {"2.5", "2.50"}
         ):
             groups["Toplam gol 2,5 üst"] = {key: selections[key] for key in ("over", "under")}
-        elif {"yes", "no"}.issubset(selections) and any(token in name for token in ("karsilikli", "kg", "both teams")):
+        elif kind == "btts" and {"yes", "no"}.issubset(selections):
             groups["Karşılıklı gol (KG Var)"] = {key: selections[key] for key in ("yes", "no")}
     normalized: dict[str, list[float]] = {}
     for market, values in groups.items():

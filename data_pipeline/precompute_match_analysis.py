@@ -400,6 +400,7 @@ def collect_match_analysis_cache(
                 cached_ai[int(cached["match_id"])] = {
                     "analysis": cached_analysis["ai_analysis"],
                     "risk_selections": cached_analysis.get("ai_risk_selections") or {},
+                    "feedback_revision": cached_analysis.get("commentary_feedback_revision"),
                     "lineup_revision": cached_analysis.get("commentary_lineup_revision"),
                     "odds_revision": cached_analysis.get("commentary_odds_revision"),
                 }
@@ -591,6 +592,10 @@ def collect_match_analysis_cache(
                 ai_package = cached_ai[match_id]
                 analysis["ai_analysis"] = ai_package["analysis"]
                 analysis["ai_risk_selections"] = ai_package["risk_selections"]
+                # Missing-only runs may reuse commentary generated with older inputs.
+                analysis["commentary_feedback_revision"] = ai_package["feedback_revision"]
+                analysis["commentary_lineup_revision"] = ai_package["lineup_revision"]
+                analysis["commentary_odds_revision"] = ai_package["odds_revision"]
             else:
                 ai_context = build_compatible_match_analysis_context(
                     row,
@@ -606,11 +611,9 @@ def collect_match_analysis_cache(
                     for name, probability in ai_context["model"]["candidate_markets"].items()
                 }
                 ai_contexts.append(ai_context)
-            analysis["commentary_feedback_revision"] = feedback_revision
-            analysis["commentary_lineup_revision"] = lineup_revision
-            analysis["commentary_odds_revision"] = iddaa_odds_revision(
-                latest_odds.get(match_id)
-            )
+                analysis["commentary_feedback_revision"] = feedback_revision
+                analysis["commentary_lineup_revision"] = lineup_revision
+                analysis["commentary_odds_revision"] = odds_revision
         cache_row = {
                 "match_id": match_id,
                 "league_id": league_id,
