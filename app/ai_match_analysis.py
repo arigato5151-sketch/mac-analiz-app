@@ -1831,6 +1831,17 @@ def coupon_market_key(match_id: int, market: str) -> tuple[int, str]:
     return int(match_id), " ".join(str(market).casefold().split())
 
 
+def coupon_price_eligible(price: Any, minimum: float | None) -> bool:
+    """Never relax an explicit per-selection price floor, including for fallback picks."""
+    if minimum is None:
+        return True
+    try:
+        value = float(price)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(value) and value > 1 and value >= minimum
+
+
 def coupon_variants_for_market(candidate: dict[str, Any]) -> list[str]:
     probability = float(candidate["probability"])
     profiles = candidate.get("profiles", [])
@@ -1866,6 +1877,7 @@ def generate_ai_coupon_variants(
         coupon_market_key(match_id, market)
         for match_id, market in context.get("excluded_markets", [])
     }
+    minimum_odds = context.get("minimum_odds")
     allowed: dict[str, dict[str, Any]] = {}
     seen_ids: set[str] = set()
     compact_matches: list[dict[str, Any]] = []
@@ -1889,6 +1901,7 @@ def generate_ai_coupon_variants(
                 or not math.isfinite(probability)
                 or not 0 < probability < 1
                 or candidate_id in seen_ids
+                or not coupon_price_eligible(market.get("iddaa_odds"), minimum_odds)
             ):
                 continue
             normalized = {
@@ -1949,6 +1962,7 @@ def generate_ai_coupon_variants(
     request_context = {
         "coupon_date": str(context.get("coupon_date", "")),
         "requested_legs": int(context.get("requested_legs", 2)),
+        "minimum_odds": minimum_odds,
         "matches": compact_matches,
         "historical_coupon_performance": context.get("historical_performance") or [],
     }
@@ -1960,6 +1974,8 @@ def generate_ai_coupon_variants(
         "veya current_iddaa_quote_available false ise yorumdaki eski oran bilgisini tamamen yok say; "
         "oran için yalnızca ilgili seçimin iddaa_odds değerini ve odds_captured_at kayıt zamanını "
         "dikkate al. iddaa_odds null ise oran yorumu yapma. Oranları model olasılığı yerine kullanma. "
+        "minimum_odds her seçim için alt sınırdır. Yakın model olasılığında ve benzer senaryo "
+        "desteğinde daha yüksek oranı tercih et. Yalnızca en yüksek olasılıklı adaylara yönelme. "
         "Oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
         "aynen kullan. Sadece available_ai_and_model_selections listesindeki "
         "candidate_id değerlerini aynen kullan; sadece eligible_variants içinde belirtilen "

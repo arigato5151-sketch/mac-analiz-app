@@ -45,6 +45,7 @@ from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import full_time_market, is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
     coupon_market_key,
+    coupon_price_eligible,
     coupon_reason,
     coupon_variants_for_market,
     confirmed_lineup_context,
@@ -1702,6 +1703,13 @@ def render_auto_coupon(
         value=False,
         help="Her iki kupondaki tüm seçimler için eşleşen bir oran gerekir.",
     )
+    minimum_odds = None
+    if priced_only:
+        minimum_odds = st.number_input(
+            "Seçim başına minimum İddaa oranı",
+            min_value=1.01, value=1.40, step=0.05, format="%.2f",
+            help="Her iki kupondaki her seçime uygulanır. Yeterli seçenek yoksa sınır otomatik düşürülmez.",
+        )
     try:
         saved_coupons = load_ai_coupon_runs(selected_day)
     except Exception as exc:
@@ -1775,7 +1783,7 @@ def render_auto_coupon(
             if settlement is None:
                 continue
             price = coupon_selection_odds(latest_quote, settlement)
-            if priced_only and price is None:
+            if not coupon_price_eligible(price, minimum_odds):
                 continue
             family = coupon_market_family(settlement)
             candidate = {
@@ -1802,6 +1810,11 @@ def render_auto_coupon(
                 choices = ranked[:1]
                 if profile == "medium" and choices[0]["probability"] < 0.55:
                     choices += [item for item in ranked if item["probability"] >= 0.55][:1]
+                if priced_only:
+                    # Keep a price alternative alongside the probability-ranked choice.
+                    alternative = max(ranked, key=lambda item: item["iddaa_odds"])
+                    if alternative not in choices:
+                        choices.append(alternative)
                 for candidate in choices:
                     candidate_id = (
                         f"{match_id}:"
@@ -1852,8 +1865,9 @@ def render_auto_coupon(
         st.info("Seçili gün için henüz başlamamış maç bulunmuyor.")
     elif priced_only and (medium_profile_matches < legs or pair_capacity < 2 * legs):
         st.warning(
-            "İki kupon için İddaa oranı ve maç yorumu bulunan yeterli farklı seçim yok. "
-            "Yeni oranlar geldiğinde verileri yenileyin veya oran filtresini kaldırın."
+            f"En az {minimum_odds:.2f} oranla iki kupona yetecek farklı seçim yok. "
+            f"Dengeli için {medium_profile_matches}, Karma için {mixed_profile_matches} maç uygun. "
+            "Yeni oranlar geldiğinde verileri yenileyin veya minimum oranı değiştirin."
         )
     elif not eligible_matches and not excluded_markets:
         st.info(
@@ -1914,8 +1928,9 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 5,
+                "market_diversity_version": 6,
                 "priced_only": priced_only,
+                "minimum_odds": minimum_odds,
                 "excluded_markets": sorted(excluded_markets),
                 "matches": [
                     {
@@ -1963,6 +1978,7 @@ def render_auto_coupon(
                         {
                             "coupon_date": selected_day.isoformat(),
                             "requested_legs": legs,
+                            "minimum_odds": minimum_odds,
                             "matches": eligible_matches,
                             "historical_performance": learning,
                             "excluded_markets": sorted(excluded_markets),

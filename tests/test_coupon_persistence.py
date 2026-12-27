@@ -143,9 +143,15 @@ quotes = [dict(match_id=i, price=1.5+i, captured_at="2099-01-01T10:00:00Z") for 
 render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1), quotes)
 """).run()
     app.checkbox[0].check().run()
+    assert app.number_input[1].value == 1.40
+    app.number_input[1].set_value(3.0).run()
+    assert app.button[0].disabled and not calls
+    assert "3.00" in app.warning[0].value
+    app.number_input[1].set_value(2.50).run()
     assert not app.button[0].disabled
     app.button[0].click().run()
     assert not app.error and not app.exception and len(calls) == 1
+    assert calls[0]["minimum_odds"] == 2.50
     for match in calls[0]["matches"]:
         assert match["odds_captured_at"] == "2099-01-01T10:00:00Z"
         options = match["available_ai_and_model_selections"]
