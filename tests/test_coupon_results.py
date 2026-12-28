@@ -1,9 +1,20 @@
 from app.coupon_results import (
     describe_coupon_market,
     coupon_selection_odds,
+    coupon_total_odds,
     settle_coupon_selection,
     settled_coupon_status,
 )
+
+
+def test_coupon_total_odds_requires_every_price_and_preserves_decimals():
+    from decimal import Decimal
+
+    assert coupon_total_odds([1.57, 1.65]) == Decimal("2.5905")
+    assert coupon_total_odds([1.49, "1.51"]) == Decimal("2.2499")
+    assert coupon_total_odds([]) is None
+    for missing in [None, 1, "bad", float("inf"), float("nan")]:
+        assert coupon_total_odds([1.65, missing]) is None
 
 
 def test_describe_markets_as_deterministic_settlement_rules() -> None:

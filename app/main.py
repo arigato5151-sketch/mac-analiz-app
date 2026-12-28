@@ -63,6 +63,7 @@ from app.coupon_evidence import coupon_evidence
 from app.coupon_results import (
     coupon_market_family,
     coupon_selection_odds,
+    coupon_total_odds,
     describe_coupon_market,
 )
 from config.nvidia import NVIDIA_MODEL, nvidia_provider
@@ -1659,6 +1660,17 @@ def _coupon_ai_models() -> dict[str, str]:
     }
 
 
+def _render_coupon_odds(selections: list[dict[str, Any]]) -> list[float | None]:
+    """Use the same creation-time prices for each leg and the whole card."""
+    prices = [
+        coupon_selection_odds(item.get("odds_quote"), item.get("settlement"))
+        for item in selections
+    ]
+    total = coupon_total_odds(prices)
+    st.metric("Kayıt anındaki toplam oran", f"{total:.2f}" if total is not None else "—")
+    return prices
+
+
 def render_auto_coupon(
     matches_data: list[dict[str, Any]],
     analyses_data: list[dict[str, Any]],
@@ -1722,7 +1734,8 @@ def render_auto_coupon(
     with c2:
         st.caption(
             "Varsayılan 2 maçtır. Her ek maç birleşik olasılığı düşürür. "
-            "Yeni kuponlarda Dengeli’nin yaklaşık birleşik olasılığı Karma’dan düşük olamaz."
+            "Yeni kuponlarda Dengeli’nin yaklaşık birleşik olasılığı Karma’dan düşük olamaz. "
+            "Tüm oranlar mevcutsa Dengeli’nin toplam oranı Karma’yı aşamaz."
         )
 
     priced_only = st.checkbox(
@@ -1963,7 +1976,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 9,
+                "market_diversity_version": 10,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2139,16 +2152,13 @@ def render_auto_coupon(
                             "çarpımıdır; kesin sonuç veya kazanç oranı değildir."
                         ),
                     )
-                for item in selections:
+                prices = _render_coupon_odds(selections)
+                for item, selection_odds in zip(selections, prices):
                     match = matches_by_id.get(int(item["match_id"]), {})
                     home = team_names.get(int(match.get("home_team_id", -1)), "Ev sahibi")
                     away = team_names.get(int(match.get("away_team_id", -1)), "Deplasman")
                     st.markdown(f"**{home} – {away}**")
                     st.write(str(item.get("market", "")))
-                    selection_odds = coupon_selection_odds(
-                        item.get("odds_quote"),
-                        item.get("settlement"),
-                    )
                     st.caption(
                         f"Kupon oluşturulurken kayıtlı oran: {selection_odds:.2f}"
                         if selection_odds is not None
@@ -2286,7 +2296,8 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
                         f"{labels.get(status, status)}"
                     )
                     selections = coupon.get("selections", [])
-                    for selection in selections:
+                    prices = _render_coupon_odds(selections)
+                    for selection, selection_odds in zip(selections, prices):
                         match = selection.get("match") or {}
                         try:
                             home_id = int(match.get("home_team_id"))
@@ -2297,9 +2308,6 @@ def render_coupon_results(teams: pd.DataFrame) -> None:
                         away = team_names.get(away_id, "Deplasman")
                         st.markdown(f"**{home} – {away}**")
                         st.write(str(selection.get("market") or "Seçim bilgisi yok"))
-                        selection_odds = coupon_selection_odds(
-                            selection.get("odds_quote"), selection.get("settlement")
-                        )
                         st.caption(
                             f"Kupon oluşturulurken kayıtlı oran: {selection_odds:.2f}"
                             if selection_odds is not None
