@@ -214,6 +214,8 @@ def test_nvidia_retry_corrects_odds_without_inverting_probability(monkeypatch):
         if len(prompts) == 1:
             return json.dumps(_response(("C1", "C2"), ("C3", "C4")))
         assert "2.5905" in prompt["correction"] and "2.2499" in prompt["correction"]
+        assert {"balanced": ["C1", "C3"], "mixed": ["C2", "C4"]} in prompt["valid_pairs"]
+        assert {"balanced": ["C1", "C2"], "mixed": ["C3", "C4"]} not in prompt["valid_pairs"]
         return json.dumps(_response(("C1", "C3"), ("C2", "C4")))
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
@@ -235,3 +237,20 @@ def test_nvidia_rejects_excessive_odds_even_if_display_totals_round_equal(monkey
         ai.generate_ai_coupon_variants(
             context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
         )
+
+
+def test_retry_choices_do_not_fill_missing_model_picks(monkeypatch):
+    prompts = []
+
+    def incomplete(prompt, **kwargs):
+        prompts.append(prompt)
+        return json.dumps(_response(mixed=("C1",)))
+
+    monkeypatch.setattr(ai, "generate_match_analysis", incomplete)
+    with pytest.raises(ai.MatchAnalysisAIError, match="Otomatik tamamlama yapılmadı"):
+        ai.generate_ai_coupon_variants(
+            _quality_context([0.71, 0.61, 0.70, 0.68, 0.74]), api_key="",
+            fallback_providers=[nvidia_provider("test", coupons=True)],
+        )
+    assert "valid_pairs" not in prompts[0] and len(prompts[1]["valid_pairs"]) > 1
+    assert ai._nvidia_retry_options({str(i): {} for i in range(100)}, 10) == []
