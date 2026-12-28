@@ -45,12 +45,13 @@ from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import full_time_market, is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
     AUTO_COMPLETION_REASON,
+    NVIDIA_MIN_PROBABILITY,
     MatchAnalysisAIError,
     check_nvidia_coupons,
+    coupon_capacity,
     coupon_market_key,
     coupon_price_eligible,
     coupon_reason,
-    coupon_variants_for_market,
     confirmed_lineup_context,
     generate_ai_coupon_variants,
     iddaa_odds_revision,
@@ -1736,6 +1737,20 @@ def render_auto_coupon(
             min_value=1.01, value=1.40, step=0.05, format="%.2f",
             help="Her iki kupondaki her seçime uygulanır. Yeterli seçenek yoksa sınır otomatik düşürülmez.",
         )
+
+    def api_key_setting(name: str) -> str:
+        return "".join(get_optional_setting(name).replace("\ufeff", "").split())
+
+    nvidia = nvidia_provider(api_key_setting("NVIDIA_API_KEY"), coupons=True)
+    nvidia_only = can_generate_as_user and bool(nvidia["api_key"]) and st.checkbox(
+        "Yalnızca NVIDIA NIM kullan",
+        help="Kupon seçimlerini yalnızca NVIDIA üretir. Bağlantı hatasında başka sağlayıcı denenmez.",
+    )
+    if nvidia_only:
+        st.caption(
+            f"NVIDIA her iki kuponda da en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı "
+            "ve doğrulanmış gerekçe arar. Yeterli seçim yoksa kupon otomatik tamamlanmaz."
+        )
     try:
         saved_coupons = load_ai_coupon_runs(selected_day)
     except Exception as exc:
@@ -1797,6 +1812,8 @@ def render_auto_coupon(
                 continue
             if not math.isfinite(probability) or not 0.50 <= probability < 1:
                 continue
+            if nvidia_only and probability < NVIDIA_MIN_PROBABILITY:
+                continue
             if coupon_market_key(match_id, market) in excluded_markets:
                 continue
             settlement = describe_coupon_market(
@@ -1813,6 +1830,7 @@ def render_auto_coupon(
                 continue
             family = coupon_market_family(settlement)
             candidate = {
+                "match_id": match_id,
                 "market": market,
                 "market_family": family,
                 "probability": probability,
@@ -1830,7 +1848,7 @@ def render_auto_coupon(
         for profile, family_markets in by_family.items():
             for family, candidates in family_markets.items():
                 # Keep the market list compact while retaining both variants.
-                ranked = _rank_coupon_candidates(list(candidates.values()), profile)
+                ranked = _rank_coupon_candidates(list(candidates.values()), "low" if nvidia_only else profile)
                 # A mixed-only option just below 55% must not displace the
                 # family's best eligible balanced option.
                 choices = ranked[:1]
@@ -1855,9 +1873,11 @@ def render_auto_coupon(
                     elif profile not in existing["profiles"]:
                         existing["profiles"].append(profile)
 
+        for candidate in market_map.values():
+            candidate["evidence"] = coupon_evidence(row, cached, candidate)
+        if nvidia_only:
+            market_map = {key: item for key, item in market_map.items() if item["evidence"]}
         if market_map:
-            for candidate in market_map.values():
-                candidate["evidence"] = coupon_evidence(row, cached, candidate)
             eligible_matches.append(
                 {
                     "match_id": match_id,
@@ -1878,19 +1898,17 @@ def render_auto_coupon(
             "yeni kuponlardan çıkarıldı."
         )
 
-    balanced_matches = [
-        match
-        for match in eligible_matches
-        if any("balanced" in coupon_variants_for_market(market) for market in match["markets"])
-    ]
-    medium_profile_matches = len(balanced_matches)
-    mixed_profile_matches = len(eligible_matches)
-    # A fixture with a single market cannot supply both coupons.
-    pair_capacity = mixed_profile_matches + sum(
-        len(match["markets"]) > 1 for match in balanced_matches
+    medium_profile_matches, mixed_profile_matches, pair_capacity = coupon_capacity(
+        market for match in eligible_matches for market in match["markets"]
     )
     if not upcoming_records:
         st.info("Seçili gün için henüz başlamamış maç bulunmuyor.")
+    elif nvidia_only and (medium_profile_matches < legs or pair_capacity < 2 * legs):
+        st.warning(
+            f"NVIDIA koşullarını sağlayan yeterli seçim yok. Dengeli için {medium_profile_matches}, "
+            f"Karma için {mixed_profile_matches} maç uygun. İki kupon için toplam {pair_capacity} "
+            "farklı seçim kullanılabilir."
+        )
     elif priced_only and (medium_profile_matches < legs or pair_capacity < 2 * legs):
         st.warning(
             f"En az {minimum_odds:.2f} oranla iki kupona yetecek farklı seçim yok. "
@@ -1909,13 +1927,9 @@ def render_auto_coupon(
             f"Şu anda dengeli: {medium_profile_matches}, karma: {mixed_profile_matches}. "
             f"İki kupon için toplam {pair_capacity} farklı seçim kullanılabilir."
         )
-    def api_key_setting(name: str) -> str:
-        return "".join(get_optional_setting(name).replace("\ufeff", "").split())
-
     google_api_key = api_key_setting("GOOGLE_API_KEY")
     coupon_models = _coupon_ai_models()
     google_model = coupon_models["Google Gemini"]
-    nvidia = nvidia_provider(api_key_setting("NVIDIA_API_KEY"), coupons=True)
     fallback_providers = [
         {
             "provider": "openai_compatible",
@@ -1929,10 +1943,6 @@ def render_auto_coupon(
         },
         nvidia,
     ]
-    nvidia_only = can_generate_as_user and bool(nvidia["api_key"]) and st.checkbox(
-        "Yalnızca NVIDIA NIM kullan",
-        help="Kupon seçimlerini yalnızca NVIDIA üretir. Bağlantı hatasında başka sağlayıcı denenmez.",
-    )
     if nvidia_only:
         google_api_key = ""
         fallback_providers = [nvidia]
@@ -1953,7 +1963,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 7,
+                "market_diversity_version": 8,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,

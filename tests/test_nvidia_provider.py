@@ -113,3 +113,46 @@ def test_nvidia_retry_uses_only_complete_second_response(monkeypatch):
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
     assert ai.check_nvidia_coupons(nvidia_provider("test", coupons=True)) == 4
+
+
+def _quality_context(probabilities):
+    return {"requested_legs": 2, "minimum_odds": 1.40, "matches": [
+        {"match_id": i, "markets": [{
+            "candidate_id": str(i), "market": "Wrexham 1,5 gol alt" if i == 1 else "1X",
+            "probability": p, "iddaa_odds": 1.65, "profiles": ["medium", "low"],
+            "evidence": {"M": "Doğrulanmış model verisi"},
+        }]} for i, p in enumerate(probabilities, 1)
+    ]}
+
+
+@pytest.mark.parametrize("primary", ["", "google"])
+def test_nvidia_excludes_marginal_picks_even_on_retry_and_fallback(monkeypatch, primary):
+    context = _quality_context([0.503, 0.60, 0.74, 0.68, 0.66, 0.59999])
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        if kwargs["api_key"] == "google":
+            raise ai.MatchAnalysisAIError("offline")
+        prompts.append(prompt)
+        assert [m["match_id"] for m in prompt["matches"]] == [2, 3, 4, 5]
+        assert prompt["eligible_ids"]["mixed"] == ["C3", "C4", "C5", "C2"]
+        assert "0.50" not in kwargs["instructions_override"]
+        # Invent a filtered ID in the first reply. It must never reach storage.
+        refs = ("C1", "C3") if len(prompts) == 1 else ("C5", "C3")
+        return json.dumps(_response(balanced=("C2", "C4"), mixed=refs))
+
+    monkeypatch.setattr(ai, "generate_match_analysis", generate)
+    result = ai.generate_ai_coupon_variants(
+        context, api_key=primary, fallback_providers=[nvidia_provider("test", coupons=True)]
+    )
+    assert len(prompts) == 2 and prompts[-1]["correction"]
+    assert [p["probability"] for c in result for p in c["picks"]] == [0.60, 0.68, 0.66, 0.74]
+
+
+def test_nvidia_never_lowers_floor_to_fill_missing_slot(monkeypatch):
+    monkeypatch.setattr(ai, "generate_match_analysis", lambda *a, **kw: pytest.fail("no eligible pair"))
+    with pytest.raises(ai.MatchAnalysisAIError, match="%60.*Otomatik tamamlama yapılmadı"):
+        ai.generate_ai_coupon_variants(
+            _quality_context([0.503, 0.60, 0.64, 0.79]), api_key="",
+            fallback_providers=[nvidia_provider("test", coupons=True)],
+        )
