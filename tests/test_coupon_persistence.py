@@ -181,8 +181,8 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
             raise ai_match_analysis.MatchAnalysisAIError("NVIDIA offline")
         if kwargs["api_key"] == "NVIDIA_API_KEY":
             return """{"coupons":[
-                {"variant":"balanced","picks":[{"candidate_id":"C1","reason":"ok"},{"candidate_id":"C3","reason":"ok"}]},
-                {"variant":"mixed","picks":[{"candidate_id":"C2","reason":"ok"},{"candidate_id":"C4","reason":"ok"}]}
+                {"variant":"balanced","picks":[{"candidate_id":"C1","evidence_id":"C1M"},{"candidate_id":"C3","evidence_id":"C3M"}]},
+                {"variant":"mixed","picks":[{"candidate_id":"C2","evidence_id":"C2M"},{"candidate_id":"C4","evidence_id":"C4M"}]}
             ]}"""
         return '{"coupons":[{"variant":"balanced","picks":[{"candidate_id":"C1","reason":"ok"}]}]}'
 
@@ -199,7 +199,7 @@ import pandas as pd
 from app.main import render_auto_coupon
 matches = [dict(id=i, home_team_id=i, away_team_id=i+2, status="scheduled",
                 match_date="2099-01-01T15:00:00Z") for i in [1,2]]
-analyses = [dict(match_id=i, ai_analysis="test", forecast={"score_matrix":[]}) for i in [1,2]]
+analyses = [dict(match_id=i, ai_analysis="test", forecast={"score_matrix":[[0.2,0.2],[0.2,0.1],[0.1,0.2]]}) for i in [1,2]]
 render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
 """).run()
     app.checkbox[0].check().run()
