@@ -58,5 +58,6 @@
   "057_turkish_coupon_market_normalization": "711cc6248ffc8f8d763ed0ef865bb7bb896d1819ee9bbad79d32462bd33aa5bc",
   "058_football_data_stat_sources": "a970b01f7ef180112e09bc59b47ec6a96e37c492a2d5ab9335006730af2d034c",
   "059_append_only_forecast_snapshots": "9cc2f5a3c5ced579fa66519dd4921a3960d10d154f320ff4d0c0b3827bf08b81",
-  "060_coupon_btts_normalization": "c0e71d7bade6abd5dca0094961d4bbd9970d925e30b75387cdcee110e13eca80"
+  "060_coupon_btts_normalization": "c0e71d7bade6abd5dca0094961d4bbd9970d925e30b75387cdcee110e13eca80",
+  "061_nvidia_coupon_model": "da32bd3efa3b8f33d426c900c2b9b39d3920b841224ed55f1c188d9cfa89fd1f"
 }

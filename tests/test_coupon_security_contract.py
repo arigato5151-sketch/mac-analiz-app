@@ -113,6 +113,13 @@ def test_coupon_provider_models_match_rpc_allowlist() -> None:
     } == data.AI_COUPON_ALLOWED_MODELS
 
 
+def test_nvidia_model_is_pinned_in_rpc_migration() -> None:
+    from config.nvidia import NVIDIA_MODEL
+
+    migration = Path("db/migrations/061_nvidia_coupon_model.sql").read_text(encoding="utf8")
+    assert f"new_label text := quote_literal('NVIDIA NIM: {NVIDIA_MODEL}')" in migration
+
+
 def test_coupon_generator_authorization_uses_supported_limited_select(monkeypatch) -> None:
     calls = []
     user_id = "00000000-0000-0000-0000-000000000123"
