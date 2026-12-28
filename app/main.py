@@ -44,6 +44,7 @@ from app.performance import (
 from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import full_time_market, is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
+    AUTO_COMPLETION_REASON,
     MatchAnalysisAIError,
     check_nvidia_coupons,
     coupon_market_key,
@@ -1925,6 +1926,13 @@ def render_auto_coupon(
         },
         nvidia,
     ]
+    nvidia_only = can_generate_as_user and bool(nvidia["api_key"]) and st.checkbox(
+        "Yalnızca NVIDIA NIM kullan",
+        help="Kupon seçimlerini yalnızca NVIDIA üretir. Bağlantı hatasında başka sağlayıcı denenmez.",
+    )
+    if nvidia_only:
+        google_api_key = ""
+        fallback_providers = [nvidia]
     has_ai_provider = bool(google_api_key) or any(
         provider["api_key"] for provider in fallback_providers
     )
@@ -1943,6 +1951,7 @@ def render_auto_coupon(
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
                 "market_diversity_version": 6,
+                "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
                 "excluded_markets": sorted(excluded_markets),
@@ -2096,6 +2105,12 @@ def render_auto_coupon(
                     f"{status_labels.get(coupon['status'], coupon['status'])}"
                 )
                 selections = coupon.get("selections", [])
+                if coupon.get("ai_model") and selections:
+                    filled = sum(
+                        str(item.get("ai_reason") or "").startswith(AUTO_COMPLETION_REASON)
+                        for item in selections
+                    )
+                    st.caption(f"{coupon['ai_model']} · Otomatik tamamlama {filled}/{len(selections)}")
                 probabilities = [float(item["model_probability"]) for item in selections]
                 if probabilities:
                     st.metric("Seçim sayısı", len(selections))
