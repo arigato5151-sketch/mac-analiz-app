@@ -1874,6 +1874,7 @@ AUTO_COMPLETION_REASON = "Kayıtlı model tahminiyle otomatik tamamlandı."
 
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
+    evidence: dict[str, dict[str, str]],
 ) -> list[dict[str, Any]]:
     """Accept only complete, reasoned NIM picks. Never substitute a model candidate."""
     coupons = payload.get("coupons") if isinstance(payload, dict) else None
@@ -1892,16 +1893,18 @@ def _complete_nvidia_coupons(
         matches: set[int] = set()
         for pick in picks:
             if not isinstance(pick, dict):
-                raise ValueError("Her seçim bir candidate_id ve reason içermeli.")
+                raise ValueError("Her seçim bir candidate_id ve evidence_id içermeli.")
             ref = str(pick.get("candidate_id", "")).strip().upper()
             candidate = allowed.get(ref)
             if not candidate:
                 raise ValueError("Sadece listedeki candidate_id değerleri kullanılmalı.")
             if variant not in coupon_variants_for_market(candidate):
                 raise ValueError(f"{ref} için {variant} izni yok. eligible_variants alanını kontrol et.")
-            reason = pick.get("reason")
-            if not isinstance(reason, str) or not reason.strip() or reason.strip().startswith(AUTO_COMPLETION_REASON):
-                raise ValueError(f"{ref} için kendi kısa gerekçeni yaz.")
+            options = evidence[ref]
+            evidence_id = str(pick.get("evidence_id", "")).strip().upper()
+            if evidence_id not in options:
+                raise ValueError(f"{ref} için yalnızca şu evidence_id değerleri geçerli: {', '.join(options)}.")
+            reason = options[evidence_id]
             key = coupon_market_key(candidate["match_id"], candidate["market"])
             if key in used:
                 raise ValueError(f"{ref} aynı maç ve pazarı tekrarlıyor.")
@@ -1910,7 +1913,7 @@ def _complete_nvidia_coupons(
             used.add(key)
             matches.add(key[0])
             selected.append(candidate | {
-                "ai_reason": coupon_reason(reason.strip(), candidate["probability"])[:300],
+                "ai_reason": reason,
                 "status": "pending",
             })
         result[variant] = {"variant": variant, "picks": selected, "ai_model": model}
@@ -1944,6 +1947,7 @@ def generate_ai_coupon_variants(
     }
     minimum_odds = context.get("minimum_odds")
     allowed: dict[str, dict[str, Any]] = {}
+    evidence: dict[str, dict[str, str]] = {}
     seen_ids: set[str] = set()
     compact_matches: list[dict[str, Any]] = []
     for match in matches:
@@ -1994,6 +1998,10 @@ def generate_ai_coupon_variants(
             ref = f"C{len(allowed) + 1}"
             seen_ids.add(candidate_id)
             allowed[ref] = normalized
+            evidence[ref] = {
+                ref + code: text for code, text in (market.get("evidence") or {}).items()
+                if code in ("M", "F") and isinstance(text, str) and 0 < len(text.strip()) <= 300
+            }
             valid_markets.append({
                 "candidate_id": ref,
                 "eligible_variants": variants,
@@ -2054,24 +2062,9 @@ def generate_ai_coupon_variants(
         "en az 10 sonucu bulunan market ailelerini karşılaştır; yakın model olasılıklarında "
         "daha yüksek gözlenen tutma oranlı aileyi tercih et. "
         "mixed seçiminde yorumla uyumlu farklı olasılık profillerini "
-        "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
-        "seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma, bunları uygulama "
-        "ayrıca gösterir. Kesinlik veya kazanç "
-        "vaadi kullanma. Sadece geçerli JSON döndür. "
-    )
-    output_shape = {
-        "coupons": [
-            {"variant": variant, "picks": [
-                {"candidate_id": "<listedeki kimlik>", "reason": "<kısa gerekçe>"}
-                for _ in range(requested_legs)
-            ]}
-            for variant in ("balanced", "mixed")
-        ]
-    }
-    instructions += (
+        "değerlendir. Kesinlik veya kazanç vaadi kullanma. Sadece geçerli JSON döndür. "
         f"Her kupona tam {requested_legs} farklı maç seç. Toplam {2 * requested_legs} farklı "
         "candidate_id kullan. Ek seçenek veya yedek verme. Şablondaki her alanı doldur. "
-        + json.dumps(output_shape, ensure_ascii=False, separators=(",", ":"))
     )
     provider_configs = [
         {
@@ -2096,22 +2089,51 @@ def generate_ai_coupon_variants(
         nvidia = provider_config.get("base_url") == NVIDIA_API_URL or provider_name == "NVIDIA NIM"
         selected_model = f"{provider_name}: {provider_model}"[:100]
         prompt = request_context
+        task = "Her seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma. "
+        sample = {"candidate_id": "<listedeki kimlik>", "reason": "<kısa gerekçe>"}
         if nvidia:
+            task = (
+                "Her aday için evidence alanında o pazara ait doğrulanmış gerekçeler var. "
+                "Maç yorumuyla çelişki varsa doğrulanmış veriyi esas al. Seçtiğin pazarı "
+                "en iyi açıklayan gerekçenin anahtarını evidence_id olarak aynen ver. "
+                "F yakın maçları, M skor dağılımını gösterir. Form verisi tutarlıysa F, "
+                "zayıf veya çelişkiliyse M kullan. Başka adaya ait gerekçe veya serbest metin verme. "
+            )
+            sample = {"candidate_id": "<aday>", "evidence_id": "<adayın evidence anahtarı>"}
+            choices = []
+            for match in compact_matches:
+                options = [
+                    {k: v for k, v in option.items() if k != "reason"}
+                    | {"evidence": evidence[option["candidate_id"]]}
+                    for option in match["available_ai_and_model_selections"]
+                    if evidence[option["candidate_id"]]
+                ]
+                if options:
+                    choices.append(match | {"available_ai_and_model_selections": options})
+            if not choices:
+                provider_errors.append("NVIDIA için doğrulanmış seçim gerekçesi bulunamadı.")
+                continue
             # Keep the ID constraints close to the response, after long match commentary.
             prompt = request_context | {
+                "matches": choices,
                 "eligible_ids": {
-                    variant: [ref for ref, item in allowed.items() if variant in coupon_variants_for_market(item)]
+                    variant: [ref for ref, item in allowed.items() if evidence[ref] and variant in coupon_variants_for_market(item)]
                     for variant in ("balanced", "mixed")
                 },
                 "required_picks_per_coupon": requested_legs,
             }
+        output_shape = {"coupons": [
+            {"variant": variant, "picks": [sample] * requested_legs}
+            for variant in ("balanced", "mixed")
+        ]}
+        provider_instructions = instructions + task + json.dumps(output_shape, ensure_ascii=False)
         try:
             for attempt in range(2 if nvidia else 1):
                 raw = generate_match_analysis(
                     prompt,
                     api_key=provider_key,
                     model=provider_model,
-                    instructions_override=instructions,
+                    instructions_override=provider_instructions,
                     json_mode=True,
                     max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
                     provider=str(provider_config.get("provider", "google")),
@@ -2126,7 +2148,7 @@ def generate_ai_coupon_variants(
                 try:
                     payload = _parse_coupon_response(raw)
                     if nvidia:
-                        return _complete_nvidia_coupons(payload, allowed, requested_legs, selected_model)
+                        return _complete_nvidia_coupons(payload, allowed, requested_legs, selected_model, evidence)
                 except ValueError as exc:
                     if not nvidia:
                         raise
@@ -2268,6 +2290,7 @@ def check_nvidia_coupons(provider: dict[str, Any]) -> int:
                     "candidate_id": f"{i}-{family}",
                     "market": market,
                     "market_family": family,
+                    "evidence": {"M": f"Örnek maç {i} için model seçimi {market}."},
                     "probability": probability,
                     "profiles": ["medium"],
                 }

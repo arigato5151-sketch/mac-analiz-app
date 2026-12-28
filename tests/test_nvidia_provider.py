@@ -29,7 +29,7 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
         coupons = [
             {"variant": variant, "picks": [
-                {"candidate_id": ref, "reason": "Örnek"} for ref in refs
+                {"candidate_id": ref, "evidence_id": ref + "M"} for ref in refs
             ]}
             for variant, refs in (("balanced", ["C1", "C3"]), ("mixed", ["C2", "C4"]))
         ]
@@ -69,7 +69,7 @@ def test_nvidia_error_hides_account_details(monkeypatch):
 def _response(balanced=("C1", "C3"), mixed=("C2", "C4")):
     return {"coupons": [
         {"variant": variant, "picks": [
-            {"candidate_id": ref, "reason": f"Gerekçe {ref}"} for ref in refs
+            {"candidate_id": ref, "evidence_id": ref + "M"} for ref in refs
         ]}
         for variant, refs in (("balanced", balanced), ("mixed", mixed))
     ]}
@@ -79,13 +79,15 @@ def _response(balanced=("C1", "C3"), mixed=("C2", "C4")):
     "invalid-json",
     '{"coupons":[]}',
     json.dumps(_response(balanced=("C1",))),
+    json.dumps(_response()).replace('"evidence_id": "C1M"', '"reason": "BTTS"'),
+    json.dumps(_response()).replace("C1M", "C1F"),
     json.dumps(_response(mixed=("C2", "C3", "C4"))),
     json.dumps(_response(balanced=("C2", "C3"))),  # C2 is mixed-only.
     json.dumps(_response(mixed=("C2", "C1"))),  # Same fixture within mixed.
     json.dumps(_response(mixed=("C1", "C4"))),  # Repeated across coupons.
     json.dumps(_response(mixed=("C2", "C999"))),
-    json.dumps(_response(), ensure_ascii=False).replace("Gerekçe C2", " "),
-    json.dumps(_response(), ensure_ascii=False).replace("Gerekçe C1", ai.AUTO_COMPLETION_REASON),
+    json.dumps(_response(), ensure_ascii=False).replace("C2M", " "),
+    json.dumps(_response(), ensure_ascii=False).replace("C1M", "C3M"),
 ])
 def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
     prompts = []

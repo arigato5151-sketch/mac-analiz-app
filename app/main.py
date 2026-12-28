@@ -58,6 +58,7 @@ from app.ai_match_analysis import (
     previous_lineup_context,
     previous_match_ids_for_fixture,
 )
+from app.coupon_evidence import coupon_evidence
 from app.coupon_results import (
     coupon_market_family,
     coupon_selection_odds,
@@ -1834,6 +1835,8 @@ def render_auto_coupon(
                         existing["profiles"].append(profile)
 
         if market_map:
+            for candidate in market_map.values():
+                candidate["evidence"] = coupon_evidence(row, cached, candidate)
             eligible_matches.append(
                 {
                     "match_id": match_id,
@@ -1929,7 +1932,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 6,
+                "market_diversity_version": 7,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -1943,7 +1946,7 @@ def render_auto_coupon(
                             "current_iddaa_quote_available"
                         ],
                         "markets": [
-                            (item["candidate_id"], item["probability"], item["iddaa_odds"])
+                            (item["candidate_id"], item["probability"], item["iddaa_odds"], item["evidence"])
                             for item in match["markets"]
                         ],
                     }
