@@ -10,6 +10,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Iterable
+from itertools import combinations
 from typing import Any
 
 import pandas as pd
@@ -1909,6 +1910,35 @@ def _coupon_order_error(balanced: dict[str, Any], mixed: dict[str, Any]) -> str:
     return " ".join(errors)
 
 
+def _nvidia_retry_options(allowed: dict[str, dict[str, Any]], legs: int) -> list[dict[str, Any]]:
+    """Offer valid alternatives on retry, never synthesize or save a model reply."""
+    # Bound pair comparisons even for large match days and long coupons.
+    if math.comb(len(allowed), legs) > 250:
+        return []
+    groups = []
+    for refs in combinations(allowed, legs):
+        picks = [allowed[ref] for ref in refs]
+        fixtures = {p["match_id"] for p in picks}
+        if len(fixtures) != legs:
+            continue
+        total = coupon_total_odds(p.get("iddaa_odds") for p in picks)
+        if total is None:
+            continue
+        probability = math.prod(p["probability"] for p in picks)
+        markets = {coupon_market_key(p["match_id"], p["market"]) for p in picks}
+        groups.append((refs, fixtures, markets, probability, total))
+    # All priced NIM candidates at the 60% floor are eligible for both variants.
+    pairs = []
+    for b, b_games, b_keys, bp, bo in groups:
+        for m, m_games, m_keys, mp, mo in groups:
+            if bp >= mp and bo <= mo and b_keys.isdisjoint(m_keys):
+                pairs.append((len(b_games | m_games), bp * mp, b, m))
+    return [
+        {"balanced": list(b), "mixed": list(m)}
+        for _, _, b, m in sorted(pairs, reverse=True)[:8]
+    ]
+
+
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
     evidence: dict[str, dict[str, str]],
@@ -2228,6 +2258,14 @@ def generate_ai_coupon_variants(
                         ) from exc
                     print(f"NVIDIA kupon doğrulaması: {exc} Yeniden isteniyor.")
                     prompt = prompt | {"correction": f"{exc} Her iki kuponu yeniden üret."}
+                    alternatives = _nvidia_retry_options(nim_allowed, requested_legs)
+                    if alternatives:
+                        prompt["valid_pairs"] = alternatives
+                        prompt["correction"] += (
+                            " valid_pairs içindeki satırlar iki kuralı da sağlar. Maç verilerine "
+                            "göre tek satır seç, satırları karıştırma. Tüm adayları kendi "
+                            "evidence_id değerleriyle coupons şemasında eksiksiz döndür."
+                        )
             if not isinstance(payload, dict) or not isinstance(
                 payload.get("coupons"), list
             ):
