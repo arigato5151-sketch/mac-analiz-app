@@ -31,7 +31,7 @@ def test_coupon_rpc_authorizes_user_and_derives_settlement_and_market_family() -
     assert data.AI_COUPON_ALLOWED_MODELS == {
         "Google Gemini: gemini-3.8-flash",
         "Groq: openai/gpt-oss-20b",
-        "NVIDIA NIM: nvidia/nemotron-3-ultra-550b-a55b",
+        "NVIDIA NIM: nvidia/nemotron-3.5-lightning-30b-a3b",
     }
 
 

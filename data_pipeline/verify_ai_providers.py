@@ -15,6 +15,7 @@ from app.ai_match_analysis import (
     generate_match_ai_packages,
 )
 from app.main import ANALYSIS_MODEL_VERSION
+from config.nvidia import nvidia_provider
 from config.settings import get_optional_setting, get_supabase_admin_settings
 from data_pipeline.precompute_match_analysis import _load_commentary_feedback_summary
 from db.db_client import DatabaseError, SupabaseRestClient
@@ -159,24 +160,7 @@ def _provider_configs() -> tuple[dict[str, Any], ...]:
             "max_output_tokens": 2400,
             "request_timeout_seconds": 20,
         },
-        {
-            "name": "NVIDIA NIM",
-            "provider": "openai_compatible",
-            "api_key": _api_key("NVIDIA_API_KEY"),
-            "model": get_optional_setting(
-                "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"
-            ),
-            "base_url": "https://integrate.api.nvidia.com/v1",
-            "strict_json_schema": False,
-            "max_output_tokens": 2600,
-            "extra_body": {
-                "chat_template_kwargs": {
-                    "enable_thinking": False,
-                    "force_nonempty_content": True,
-                }
-            },
-            "request_timeout_seconds": 90,
-        },
+        nvidia_provider(_api_key("NVIDIA_API_KEY")),
     )
 
 
@@ -207,7 +191,7 @@ def main() -> None:
                 raise MatchAnalysisAIError("Gerçek maç bağlamı için yorum paketi dönmedi.")
             elapsed = time.perf_counter() - started
             print(
-                f"{name}: full-prompt generation succeeded "
+                f"{name}: {provider['model']} full-prompt generation succeeded "
                 f"({elapsed:.1f}s; {len(package['analysis'])} chars; no database write)."
             )
         except (MatchAnalysisAIError, ValueError, AttributeError) as exc:

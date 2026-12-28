@@ -12,6 +12,7 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from config.nvidia import NVIDIA_MODEL
 from config.settings import get_public_supabase_settings
 from app.auth import get_auth_session
 from db.db_client import (
@@ -26,7 +27,7 @@ AI_COUPON_ALLOWED_MODELS = frozenset(
     {
         "Google Gemini: gemini-3.8-flash",
         "Groq: openai/gpt-oss-20b",
-        "NVIDIA NIM: nvidia/nemotron-3-ultra-550b-a55b",
+        f"NVIDIA NIM: {NVIDIA_MODEL}",
     }
 )
 

@@ -44,6 +44,8 @@ from app.performance import (
 from app.localization import COUNTRY_NAMES_TR, LEAGUE_NAMES_TR
 from app.market_mapping import full_time_market, is_compound_selection, standard_market_price, total_goals_outcome
 from app.ai_match_analysis import (
+    MatchAnalysisAIError,
+    check_nvidia_coupons,
     coupon_market_key,
     coupon_price_eligible,
     coupon_reason,
@@ -60,6 +62,7 @@ from app.coupon_results import (
     coupon_selection_odds,
     describe_coupon_market,
 )
+from config.nvidia import NVIDIA_MODEL, nvidia_provider
 from config.settings import get_optional_setting
 from app.components.data import (
     get_db,
@@ -1649,7 +1652,7 @@ def _coupon_ai_models() -> dict[str, str]:
     return {
         "Google Gemini": "gemini-3.8-flash",
         "Groq": "openai/gpt-oss-20b",
-        "NVIDIA NIM": "nvidia/nemotron-3-ultra-550b-a55b",
+        "NVIDIA NIM": NVIDIA_MODEL,
     }
 
 
@@ -1908,6 +1911,7 @@ def render_auto_coupon(
     google_api_key = api_key_setting("GOOGLE_API_KEY")
     coupon_models = _coupon_ai_models()
     google_model = coupon_models["Google Gemini"]
+    nvidia = nvidia_provider(api_key_setting("NVIDIA_API_KEY"), coupons=True)
     fallback_providers = [
         {
             "provider": "openai_compatible",
@@ -1919,18 +1923,7 @@ def render_auto_coupon(
             "max_output_tokens": 4096,
             "request_timeout_seconds": 45,
         },
-        {
-            "provider": "openai_compatible",
-            "name": "NVIDIA NIM",
-            "api_key": api_key_setting("NVIDIA_API_KEY"),
-            "base_url": "https://integrate.api.nvidia.com/v1",
-            "model": coupon_models["NVIDIA NIM"],
-            "extra_body": {
-                "chat_template_kwargs": {"enable_thinking": False}
-            },
-            "max_output_tokens": 4096,
-            "request_timeout_seconds": 90,
-        },
+        nvidia,
     ]
     has_ai_provider = bool(google_api_key) or any(
         provider["api_key"] for provider in fallback_providers
@@ -2060,6 +2053,22 @@ def render_auto_coupon(
 
     if st.session_state.pop("ai_coupon_saved_day", None) == selected_day:
         st.success("Dengeli ve Karma kuponlar kaydedildi.")
+    if can_generate_as_user and nvidia["api_key"]:
+        with st.expander("Yedek sağlayıcı kontrolü"):
+            st.caption("NVIDIA iki örnek maçla sınanır. Kupon kaydedilmez.")
+            if st.button("NVIDIA bağlantısını test et"):
+                try:
+                    with st.spinner("NVIDIA yanıtı bekleniyor…"):
+                        count = check_nvidia_coupons(nvidia)
+                except MatchAnalysisAIError as exc:
+                    st.error(str(exc))
+                else:
+                    message = f"{NVIDIA_MODEL} yanıt verdi. Model {count}/4 seçimi doğrudan üretti."
+                    if count == 4:
+                        st.success(message)
+                    else:
+                        st.warning(message)
+
     st.markdown("### Kaydedilen kuponlar")
     if not saved_coupons:
         st.info(f"{selected_day:%d.%m.%Y} için kaydedilmiş kupon yok.")

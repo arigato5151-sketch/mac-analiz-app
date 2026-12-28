@@ -15,6 +15,7 @@ import pandas as pd
 import requests
 
 from app.market_mapping import full_time_market
+from config.nvidia import NVIDIA_API_URL
 
 
 class MatchAnalysisAIError(RuntimeError):
@@ -1076,6 +1077,12 @@ def generate_match_analysis(
                 f"{provider} API bağlantısı kurulamadı ({type(exc).__name__})."
             ) from exc
         if not compatible_response.ok:
+            if base_url.rstrip("/") == NVIDIA_API_URL:
+                # NIM error bodies may include private account and function IDs.
+                hint = " Model bu hesapta bulunamadı." if compatible_response.status_code == 404 else ""
+                raise MatchAnalysisAIError(
+                    f"NVIDIA NIM isteği başarısız oldu (HTTP {compatible_response.status_code}).{hint}"
+                )
             try:
                 error_body = compatible_response.json()
                 error_data = error_body.get("error", {}) if isinstance(error_body, dict) else {}
@@ -1862,6 +1869,9 @@ def coupon_reason(reason: str, probability: float) -> str:
     return re.sub(rf"({model}\s*[:=]?\s*){number}", rf"\g<1>{percent}", reason, flags=re.I)
 
 
+AUTO_COMPLETION_REASON = "Kayıtlı model tahminiyle otomatik tamamlandı."
+
+
 def generate_ai_coupon_variants(
     context: dict[str, Any],
     *,
@@ -2139,7 +2149,7 @@ def generate_ai_coupon_variants(
                 single_budget -= 1
             reason = reasons.get(candidate["candidate_id"])
             if not reason:
-                reason = "Kayıtlı model tahminiyle otomatik tamamlandı."
+                reason = AUTO_COMPLETION_REASON
                 if candidate.get("reason"):
                     reason += " " + candidate["reason"]
             selected.append(
@@ -2160,6 +2170,38 @@ def generate_ai_coupon_variants(
         validated.append({"variant": variant, "picks": selected, "ai_model": selected_model})
 
     return validated
+
+
+def check_nvidia_coupons(provider: dict[str, Any]) -> int:
+    """Run only NIM on two synthetic fixtures, without using the persistence layer."""
+    matches = [
+        {
+            "match_id": i,
+            "match": f"Test {i} A – Test {i} B",
+            "commentary": "Ev ekibi yenilmeyebilir. İki takım da gol bulabilir.",
+            "markets": [
+                {
+                    "candidate_id": f"{i}-{family}",
+                    "market": market,
+                    "market_family": family,
+                    "probability": probability,
+                    "profiles": ["medium"],
+                }
+                for market, family, probability in (
+                    ("1X", "double_chance", 0.63),
+                    ("Karşılıklı gol · Var", "btts", 0.52),
+                )
+            ],
+        }
+        for i in (1, 2)
+    ]
+    variants = generate_ai_coupon_variants(
+        {"matches": matches, "requested_legs": 2}, api_key="", fallback_providers=[provider]
+    )
+    return sum(
+        not pick["ai_reason"].startswith(AUTO_COMPLETION_REASON)
+        for variant in variants for pick in variant["picks"]
+    )
 
 
 def _market_family(market: str) -> str:
