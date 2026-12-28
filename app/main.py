@@ -1701,7 +1701,7 @@ def render_auto_coupon(
     with c2:
         st.caption(
             "Varsayılan 2 maçtır. Her ek maç birleşik olasılığı düşürür. "
-            "AI yorumları dengeli ve karma iki kupon hazırlar."
+            "Yeni kuponlarda Dengeli’nin yaklaşık birleşik olasılığı Karma’dan düşük olamaz."
         )
 
     priced_only = st.checkbox(
@@ -1942,7 +1942,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 8,
+                "market_diversity_version": 9,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,

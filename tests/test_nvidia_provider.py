@@ -31,7 +31,7 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
             {"variant": variant, "picks": [
                 {"candidate_id": ref, "evidence_id": ref + "M"} for ref in refs
             ]}
-            for variant, refs in (("balanced", ["C1", "C3"]), ("mixed", ["C2", "C4"]))
+            for variant, refs in (("balanced", ["C2", "C4"]), ("mixed", ["C1", "C3"]))
         ]
         message = {"content": json.dumps({"coupons": coupons})}
         payload = {"choices": [{"message": message, "finish_reason": "stop"}]}
@@ -66,7 +66,7 @@ def test_nvidia_error_hides_account_details(monkeypatch):
     assert "private-id" not in str(error.value)
 
 
-def _response(balanced=("C1", "C3"), mixed=("C2", "C4")):
+def _response(balanced=("C2", "C4"), mixed=("C1", "C3")):
     return {"coupons": [
         {"variant": variant, "picks": [
             {"candidate_id": ref, "evidence_id": ref + "M"} for ref in refs
@@ -82,10 +82,10 @@ def _response(balanced=("C1", "C3"), mixed=("C2", "C4")):
     json.dumps(_response()).replace('"evidence_id": "C1M"', '"reason": "BTTS"'),
     json.dumps(_response()).replace("C1M", "C1F"),
     json.dumps(_response(mixed=("C2", "C3", "C4"))),
-    json.dumps(_response(balanced=("C2", "C3"))),  # C2 is mixed-only.
-    json.dumps(_response(mixed=("C2", "C1"))),  # Same fixture within mixed.
+    json.dumps(_response(balanced=("C1", "C3"), mixed=("C2", "C4"))),  # Inverted pair.
+    json.dumps(_response(balanced=("C2", "C1"))),  # Same fixture within balanced.
     json.dumps(_response(mixed=("C1", "C4"))),  # Repeated across coupons.
-    json.dumps(_response(mixed=("C2", "C999"))),
+    json.dumps(_response(mixed=("C1", "C999"))),
     json.dumps(_response(), ensure_ascii=False).replace("C2M", " "),
     json.dumps(_response(), ensure_ascii=False).replace("C1M", "C3M"),
 ])
@@ -101,7 +101,7 @@ def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
         ai.check_nvidia_coupons(nvidia_provider("test", coupons=True))
     assert len(prompts) == 2
     assert "correction" not in prompts[0] and prompts[1]["correction"]
-    assert prompts[0]["eligible_ids"]["balanced"] == ["C1", "C3"]
+    assert prompts[0]["eligible_ids"]["balanced"] == ["C2", "C4", "C1", "C3"]
     assert prompts[0]["required_picks_per_coupon"] == 2
 
 
@@ -139,14 +139,14 @@ def test_nvidia_excludes_marginal_picks_even_on_retry_and_fallback(monkeypatch, 
         assert "0.50" not in kwargs["instructions_override"]
         # Invent a filtered ID in the first reply. It must never reach storage.
         refs = ("C1", "C3") if len(prompts) == 1 else ("C5", "C3")
-        return json.dumps(_response(balanced=("C2", "C4"), mixed=refs))
+        return json.dumps(_response(balanced=refs, mixed=("C2", "C4")))
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
     result = ai.generate_ai_coupon_variants(
         context, api_key=primary, fallback_providers=[nvidia_provider("test", coupons=True)]
     )
     assert len(prompts) == 2 and prompts[-1]["correction"]
-    assert [p["probability"] for c in result for p in c["picks"]] == [0.60, 0.68, 0.66, 0.74]
+    assert [p["probability"] for c in result for p in c["picks"]] == [0.66, 0.74, 0.60, 0.68]
 
 
 def test_nvidia_never_lowers_floor_to_fill_missing_slot(monkeypatch):
@@ -156,3 +156,47 @@ def test_nvidia_never_lowers_floor_to_fill_missing_slot(monkeypatch):
             _quality_context([0.503, 0.60, 0.64, 0.79]), api_key="",
             fallback_providers=[nvidia_provider("test", coupons=True)],
         )
+
+
+@pytest.mark.parametrize("probabilities", [
+    [0.652097, 0.6616696, 0.7442107, 0.7251815],  # Saved pair 79/80.
+    [0.60, 0.90, 0.74, 0.74],  # Higher mean, lower product.
+    [0.61, 0.61, 0.61001, 0.61],  # Same rounded product on the cards.
+])
+def test_nvidia_retries_inverted_pair_using_unrounded_product(monkeypatch, probabilities):
+    context = _quality_context(probabilities)
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        assert set(prompt["eligible_ids"]["balanced"]) == {"C1", "C2", "C3", "C4"}
+        if len(prompts) == 1:
+            return json.dumps(_response(("C1", "C2"), ("C3", "C4")))
+        assert "birleşik olasılığı" in prompt["correction"]
+        assert "C1, C2" in prompt["correction"] and "C3, C4" in prompt["correction"]
+        return json.dumps(_response(("C3", "C4"), ("C1", "C2")))
+
+    monkeypatch.setattr(ai, "generate_match_analysis", generate)
+    result = ai.generate_ai_coupon_variants(
+        context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
+    )
+    assert len(prompts) == 2
+    assert [[p["match_id"] for p in c["picks"]] for c in result] == [[3, 4], [1, 2]]
+    assert all(p["ai_reason"] == "Doğrulanmış model verisi" for c in result for p in c["picks"])
+
+
+def test_equal_probability_and_only_low_profile_markets_are_allowed(monkeypatch):
+    context = _quality_context([0.80] * 4)
+    for match in context["matches"]:
+        match["markets"][0]["profiles"] = ["low"]
+
+    def generate(prompt, **kwargs):
+        assert "correction" not in prompt
+        return json.dumps(_response())
+
+    monkeypatch.setattr(ai, "generate_match_analysis", generate)
+    balanced, mixed = ai.generate_ai_coupon_variants(
+        context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
+    )
+    assert [p["match_id"] for p in balanced["picks"]] == [2, 4]
+    assert [p["match_id"] for p in mixed["picks"]] == [1, 3]

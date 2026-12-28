@@ -1857,7 +1857,8 @@ def coupon_variants_for_market(candidate: dict[str, Any]) -> list[str]:
     probability = float(candidate["probability"])
     profiles = candidate.get("profiles", [])
     variants = []
-    if "medium" in profiles and 0.55 <= probability <= 0.72:
+    # The medium risk band's upper bound belongs to match analysis, not coupons.
+    if ("medium" in profiles and probability >= 0.55) or ("low" in profiles and probability >= 0.60):
         variants.append("balanced")
     if ("medium" in profiles or "low" in profiles) and probability >= 0.50:
         variants.append("mixed")
@@ -1892,6 +1893,14 @@ def coupon_reason(reason: str, probability: float) -> str:
 AUTO_COMPLETION_REASON = "Kayıtlı model tahminiyle otomatik tamamlandı."
 
 
+def _balanced_is_weaker(balanced: dict[str, Any], mixed: dict[str, Any]) -> bool:
+    """Compare the same unrounded products shown on the saved coupon cards."""
+    def joint(coupon: dict[str, Any]) -> float:
+        return math.prod(pick["probability"] for pick in coupon["picks"])
+
+    return joint(balanced) < joint(mixed)
+
+
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
     evidence: dict[str, dict[str, str]],
@@ -1902,6 +1911,7 @@ def _complete_nvidia_coupons(
         raise ValueError("Tam olarak iki kupon gerekli.")
     used: set[tuple[int, str]] = set()
     result: dict[str, dict[str, Any]] = {}
+    refs: dict[str, list[str]] = {"balanced": [], "mixed": []}
     for coupon in coupons:
         variant = coupon.get("variant") if isinstance(coupon, dict) else None
         if variant not in ("balanced", "mixed") or variant in result:
@@ -1934,11 +1944,19 @@ def _complete_nvidia_coupons(
                 raise ValueError(f"{ref} ile aynı kuponda maç tekrarlanıyor.")
             used.add(key)
             matches.add(key[0])
+            refs[variant].append(ref)
             selected.append(candidate | {
                 "ai_reason": reason,
                 "status": "pending",
             })
         result[variant] = {"variant": variant, "picks": selected, "ai_model": model}
+    if _balanced_is_weaker(result["balanced"], result["mixed"]):
+        raise ValueError(
+            "balanced kuponunun birleşik olasılığı mixed kuponundan düşük. "
+            f"Önceki balanced adayların {', '.join(refs['balanced'])}, "
+            f"mixed adayların {', '.join(refs['mixed'])}. "
+            "İki tam seçim grubunu gerekçeleriyle birlikte ters sırada ata."
+        )
     return [result["balanced"], result["mixed"]]
 
 
@@ -2078,7 +2096,10 @@ def generate_ai_coupon_variants(
         "üret: variant değerleri balanced ve mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
         "kombinasyonları birbirinden farklı olsun ve iki kupon arasında aynı maçın aynı marketini "
-        "tekrarlama. Geçmiş performans özetinde "
+        "tekrarlama. En yüksek model olasılıklı seçimlere balanced kuponunda öncelik ver. "
+        "mixed için farklı, güçlü alternatifler seç. Her kupon için seçimlerin probability "
+        "değerlerini çarp. balanced çarpımı mixed çarpımından düşük olamaz. "
+        "Geçmiş performans özetinde "
         "en az 10 sonucu bulunan market ailelerini karşılaştır; yakın model olasılıklarında "
         "daha yüksek gözlenen tutma oranlı aileyi tercih et. "
         "Kesinlik veya kazanç vaadi kullanma. Sadece geçerli JSON döndür. "
@@ -2109,9 +2130,9 @@ def generate_ai_coupon_variants(
         selected_model = f"{provider_name}: {provider_model}"[:100]
         prompt = request_context
         task = (
-            "balanced seçimleri 0.55-0.72, mixed seçimleri en az 0.50 model olasılıklı olsun. "
+            "balanced seçimleri en az 0.55, mixed seçimleri en az 0.50 model olasılıklı olsun. "
             "Yakın model olasılığında ve benzer senaryo desteğinde daha yüksek oranı tercih et. "
-            "Yalnızca en yüksek olasılıklı adaylara yönelme. mixed seçiminde yorumla uyumlu "
+            "mixed seçiminde yorumla uyumlu "
             "farklı olasılık profillerini değerlendir. "
             "Her seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma. "
         )
@@ -2235,7 +2256,7 @@ def generate_ai_coupon_variants(
         fallback_pool[variant] = sorted(
             [item for item in allowed.values() if variant in coupon_variants_for_market(item)],
             key=(
-                (lambda item: abs(float(item["probability"]) - 0.55))
+                (lambda item: -float(item["probability"]))
                 if variant == "balanced"
                 else (lambda item: abs(float(item["probability"]) - 0.60))
             ),
@@ -2313,6 +2334,16 @@ def generate_ai_coupon_variants(
             )
         validated.append({"variant": variant, "picks": selected, "ai_model": selected_model})
 
+    # The non-NIM path may have completed missing slots. Classify only whole
+    # groups, without changing picks, reasons, or their automatic-fill markers.
+    balanced, mixed = validated
+    if _balanced_is_weaker(balanced, mixed):
+        if any("balanced" not in coupon_variants_for_market(pick) for pick in mixed["picks"]):
+            raise MatchAnalysisAIError(
+                "Dengeli kuponun birleşik olasılığı Karma kuponun altında kaldı. "
+                "Dengeli seçim sınırını korumak için kuponlar kaydedilmedi."
+            )
+        return [mixed | {"variant": "balanced"}, balanced | {"variant": "mixed"}]
     return validated
 
 

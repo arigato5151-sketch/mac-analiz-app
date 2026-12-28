@@ -72,12 +72,15 @@ def test_generate_ai_coupon_variants_uses_only_allowed_cached_candidates(monkeyp
 
     options = seen_context["matches"][0]["available_ai_and_model_selections"]
     assert [(opt["candidate_id"], opt["eligible_variants"]) for opt in options] == [
-        ("C1", ["mixed"]), ("C2", ["balanced", "mixed"])
+        ("C1", ["balanced", "mixed"]), ("C2", ["balanced", "mixed"])
     ]
-    assert result[0]["picks"][0]["candidate_id"] == "medium-1"
-    assert result[0]["picks"][0]["ai_reason"] == "Dengeli senaryo."
-    assert result[1]["picks"][0]["candidate_id"] == "low-1"
-    assert result[1]["picks"][1]["candidate_id"] == "low-2"
+    assert result[0]["variant"] == "balanced"
+    assert result[0]["picks"][0]["candidate_id"] == "low-1"
+    assert result[0]["picks"][0]["ai_reason"] == "Temkinli seçim."
+    assert result[0]["picks"][1]["candidate_id"] == "low-2"
+    assert result[0]["picks"][1]["ai_reason"].startswith(ai_match_analysis.AUTO_COMPLETION_REASON)
+    assert result[1]["picks"][0]["candidate_id"] == "medium-1"
+    assert result[1]["picks"][0]["ai_reason"] == "Dengeli senaryo."
     assert len(result) == 2
     assert {item["variant"] for item in result} == {"balanced", "mixed"}
     assert [len(item["picks"]) for item in result] == [2, 2]
@@ -149,6 +152,20 @@ def test_fallback_preserves_mixed_picks_and_database_ids(monkeypatch):
 def test_stored_reason_uses_card_rounding_without_changing_other_statistics():
     text = "İç sahada %70 başarı ve %64.1 model olasılığına sahip tercih."
     assert ai_match_analysis.coupon_reason(text, 0.6418657) == text.replace("64.1", "64.2")
+
+
+def test_reordering_cannot_promote_a_mixed_only_market(monkeypatch):
+    matches = [
+        {"match_id": mid, "markets": [candidate(str(mid), mid, p, "medium")]}
+        for mid, p in enumerate([0.56, 0.56, 0.54, 0.70], 1)
+    ]
+    payload = {"coupons": [
+        {"variant": variant, "picks": [{"candidate_id": ref, "reason": "test"} for ref in refs]}
+        for variant, refs in [("balanced", ["C1", "C2"]), ("mixed", ["C3", "C4"])]
+    ]}
+    monkeypatch.setattr(ai_match_analysis, "generate_match_analysis", lambda *a, **kw: json.dumps(payload))
+    with pytest.raises(MatchAnalysisAIError, match="Dengeli seçim sınırını"):
+        generate_ai_coupon_variants({"matches": matches}, api_key="test")
 
 
 def test_price_floor_applies_before_prompt_and_during_automatic_completion(monkeypatch):
