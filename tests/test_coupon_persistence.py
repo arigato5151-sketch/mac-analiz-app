@@ -179,6 +179,11 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
         assert context["minimum_odds"] == 1.40
         if kwargs["api_key"] == "NVIDIA_API_KEY" and calls.count("NVIDIA_API_KEY") == 1:
             raise ai_match_analysis.MatchAnalysisAIError("NVIDIA offline")
+        if kwargs["api_key"] == "NVIDIA_API_KEY":
+            return """{"coupons":[
+                {"variant":"balanced","picks":[{"candidate_id":"C1","reason":"ok"},{"candidate_id":"C3","reason":"ok"}]},
+                {"variant":"mixed","picks":[{"candidate_id":"C2","reason":"ok"},{"candidate_id":"C4","reason":"ok"}]}
+            ]}"""
         return '{"coupons":[{"variant":"balanced","picks":[{"candidate_id":"C1","reason":"ok"}]}]}'
 
     def save(**kwargs):

@@ -1872,6 +1872,61 @@ def coupon_reason(reason: str, probability: float) -> str:
 AUTO_COMPLETION_REASON = "Kayıtlı model tahminiyle otomatik tamamlandı."
 
 
+def _complete_nvidia_coupons(
+    payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
+) -> list[dict[str, Any]]:
+    """Accept only complete, reasoned NIM picks. Never substitute a model candidate."""
+    coupons = payload.get("coupons") if isinstance(payload, dict) else None
+    if not isinstance(coupons, list) or len(coupons) != 2:
+        raise ValueError("Tam olarak iki kupon gerekli.")
+    used: set[tuple[int, str]] = set()
+    result: dict[str, dict[str, Any]] = {}
+    for coupon in coupons:
+        variant = coupon.get("variant") if isinstance(coupon, dict) else None
+        if variant not in ("balanced", "mixed") or variant in result:
+            raise ValueError("balanced ve mixed birer kez yer almalı.")
+        picks = coupon.get("picks")
+        if not isinstance(picks, list) or len(picks) != legs:
+            raise ValueError(f"{variant} kuponunda tam {legs} seçim olmalı.")
+        selected = []
+        matches: set[int] = set()
+        for pick in picks:
+            if not isinstance(pick, dict):
+                raise ValueError("Her seçim bir candidate_id ve reason içermeli.")
+            ref = str(pick.get("candidate_id", "")).strip().upper()
+            candidate = allowed.get(ref)
+            if not candidate:
+                raise ValueError("Sadece listedeki candidate_id değerleri kullanılmalı.")
+            if variant not in coupon_variants_for_market(candidate):
+                raise ValueError(f"{ref} için {variant} izni yok. eligible_variants alanını kontrol et.")
+            reason = pick.get("reason")
+            if not isinstance(reason, str) or not reason.strip() or reason.strip().startswith(AUTO_COMPLETION_REASON):
+                raise ValueError(f"{ref} için kendi kısa gerekçeni yaz.")
+            key = coupon_market_key(candidate["match_id"], candidate["market"])
+            if key in used:
+                raise ValueError(f"{ref} aynı maç ve pazarı tekrarlıyor.")
+            if key[0] in matches:
+                raise ValueError(f"{ref} ile aynı kuponda maç tekrarlanıyor.")
+            used.add(key)
+            matches.add(key[0])
+            selected.append(candidate | {
+                "ai_reason": coupon_reason(reason.strip(), candidate["probability"])[:300],
+                "status": "pending",
+            })
+        result[variant] = {"variant": variant, "picks": selected, "ai_model": model}
+    return [result["balanced"], result["mixed"]]
+
+
+def _parse_coupon_response(raw: str) -> Any:
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError("Yanıt geçerli JSON olmalı.") from exc
+
+
 def generate_ai_coupon_variants(
     context: dict[str, Any],
     *,
@@ -1964,14 +2019,15 @@ def generate_ai_coupon_variants(
                     "available_ai_and_model_selections": valid_markets,
                 }
             )
-    if len(allowed) < int(context.get("requested_legs", 2)):
+    requested_legs = int(context.get("requested_legs", 2))
+    if len(allowed) < requested_legs:
         raise MatchAnalysisAIError(
             "Mevcut kuponlarla aynı maç-pazar çiftini tekrarlamadan yeterli seçim yok."
         )
 
     request_context = {
         "coupon_date": str(context.get("coupon_date", "")),
-        "requested_legs": int(context.get("requested_legs", 2)),
+        "requested_legs": requested_legs,
         "minimum_odds": minimum_odds,
         "matches": compact_matches,
         "historical_coupon_performance": context.get("historical_performance") or [],
@@ -2001,8 +2057,21 @@ def generate_ai_coupon_variants(
         "değerlendir. Bunlar başarı garantisi değildir; yalnızca verilen model olasılıklarıdır. Her "
         "seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma, bunları uygulama "
         "ayrıca gösterir. Kesinlik veya kazanç "
-        "vaadi kullanma. Sadece geçerli JSON döndür: {\"coupons\":[{\"variant\":\"balanced\","
-        "\"picks\":[{\"candidate_id\":\"...\",\"reason\":\"...\"}]}, ...]}"
+        "vaadi kullanma. Sadece geçerli JSON döndür. "
+    )
+    output_shape = {
+        "coupons": [
+            {"variant": variant, "picks": [
+                {"candidate_id": "<listedeki kimlik>", "reason": "<kısa gerekçe>"}
+                for _ in range(requested_legs)
+            ]}
+            for variant in ("balanced", "mixed")
+        ]
+    }
+    instructions += (
+        f"Her kupona tam {requested_legs} farklı maç seç. Toplam {2 * requested_legs} farklı "
+        "candidate_id kullan. Ek seçenek veya yedek verme. Şablondaki her alanı doldur. "
+        + json.dumps(output_shape, ensure_ascii=False, separators=(",", ":"))
     )
     provider_configs = [
         {
@@ -2024,39 +2093,55 @@ def generate_ai_coupon_variants(
             provider_config.get("name", provider_config.get("provider", "AI"))
         )
         provider_model = str(provider_config.get("model", model))
+        nvidia = provider_config.get("base_url") == NVIDIA_API_URL or provider_name == "NVIDIA NIM"
+        selected_model = f"{provider_name}: {provider_model}"[:100]
+        prompt = request_context
+        if nvidia:
+            # Keep the ID constraints close to the response, after long match commentary.
+            prompt = request_context | {
+                "eligible_ids": {
+                    variant: [ref for ref, item in allowed.items() if variant in coupon_variants_for_market(item)]
+                    for variant in ("balanced", "mixed")
+                },
+                "required_picks_per_coupon": requested_legs,
+            }
         try:
-            raw = generate_match_analysis(
-                request_context,
-                api_key=provider_key,
-                model=provider_model,
-                instructions_override=instructions,
-                json_mode=True,
-                max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
-                provider=str(provider_config.get("provider", "google")),
-                base_url=provider_config.get("base_url"),
-                strict_json_schema=bool(provider_config.get("strict_json_schema")),
-                reasoning_effort=provider_config.get("reasoning_effort"),
-                extra_body=provider_config.get("extra_body"),
-                request_timeout_seconds=int(
-                    provider_config.get("request_timeout_seconds", 30)
-                ),
-            )
-            payload_text = raw.strip()
-            if payload_text.startswith("```"):
-                payload_text = re.sub(
-                    r"^```(?:json)?\s*|\s*```$",
-                    "",
-                    payload_text,
-                    flags=re.IGNORECASE,
+            for attempt in range(2 if nvidia else 1):
+                raw = generate_match_analysis(
+                    prompt,
+                    api_key=provider_key,
+                    model=provider_model,
+                    instructions_override=instructions,
+                    json_mode=True,
+                    max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
+                    provider=str(provider_config.get("provider", "google")),
+                    base_url=provider_config.get("base_url"),
+                    strict_json_schema=bool(provider_config.get("strict_json_schema")),
+                    reasoning_effort=provider_config.get("reasoning_effort"),
+                    extra_body=provider_config.get("extra_body"),
+                    request_timeout_seconds=int(
+                        provider_config.get("request_timeout_seconds", 30)
+                    ),
                 )
-            payload = json.loads(payload_text)
+                try:
+                    payload = _parse_coupon_response(raw)
+                    if nvidia:
+                        return _complete_nvidia_coupons(payload, allowed, requested_legs, selected_model)
+                except ValueError as exc:
+                    if not nvidia:
+                        raise
+                    if attempt:
+                        raise MatchAnalysisAIError(
+                            f"İki yanıt da geçersiz. {exc} Otomatik tamamlama yapılmadı."
+                        ) from exc
+                    print(f"NVIDIA kupon doğrulaması: {exc} Yeniden isteniyor.")
+                    prompt = prompt | {"correction": f"{exc} Her iki kuponu yeniden üret."}
             if not isinstance(payload, dict) or not isinstance(
                 payload.get("coupons"), list
             ):
                 raise MatchAnalysisAIError(
                     f"{provider_name} kupon alternatiflerini geçerli JSON listesi olarak döndürmedi."
                 )
-            selected_model = f"{provider_name}: {provider_model}"[:100]
             if provider_name != "Google Gemini":
                 print(f"AI coupons generated using fallback provider: {provider_name}")
             break
@@ -2078,7 +2163,6 @@ def generate_ai_coupon_variants(
         raise MatchAnalysisAIError("Yapay zekâ kupon alternatiflerini liste olarak döndürmedi.")
     expected_variants = {"balanced", "mixed"}
     variant_order = ("balanced", "mixed")
-    requested_legs = int(context.get("requested_legs", 2))
     variants_by_name: dict[str, dict[str, Any]] = {}
     for coupon in coupons:
         if isinstance(coupon, dict):
