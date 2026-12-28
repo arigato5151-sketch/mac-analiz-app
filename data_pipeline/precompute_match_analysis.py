@@ -29,6 +29,7 @@ from app.ai_match_analysis import (
     previous_match_ids_for_fixture,
     previous_lineup_context,
 )
+from config.nvidia import nvidia_provider
 from config.settings import get_optional_setting, get_supabase_admin_settings
 from db.db_client import DatabaseError, SupabaseRestClient
 
@@ -434,25 +435,7 @@ def collect_match_analysis_cache(
             "request_timeout_seconds": 20,
             "request_delay_seconds": 15,
         },
-        {
-            "provider": "openai_compatible",
-            "name": "NVIDIA NIM",
-            "api_key": api_key_setting("NVIDIA_API_KEY"),
-            "base_url": "https://integrate.api.nvidia.com/v1",
-            "model": get_optional_setting(
-                "NVIDIA_MODEL", "nvidia/nemotron-3-ultra-550b-a55b"
-            ),
-            "strict_json_schema": False,
-            "max_output_tokens": 2600,
-            "extra_body": {
-                "chat_template_kwargs": {
-                    "enable_thinking": False,
-                    "force_nonempty_content": True,
-                }
-            },
-            "request_timeout_seconds": 90,
-            "request_delay_seconds": 5,
-        },
+        {**nvidia_provider(api_key_setting("NVIDIA_API_KEY")), "request_delay_seconds": 5},
         {
             "provider": "google",
             "name": "Google Gemini",

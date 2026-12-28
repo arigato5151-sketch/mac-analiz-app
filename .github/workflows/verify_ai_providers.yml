@@ -34,7 +34,6 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GROQ_MODEL: openai/gpt-oss-20b
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          NVIDIA_MODEL: nvidia/nemotron-3-ultra-550b-a55b
         run: python -m data_pipeline.verify_ai_providers
       - name: Ayrıntılı Telegram raporunu gönder
         if: always() && inputs.notify == true
