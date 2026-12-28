@@ -200,3 +200,38 @@ def test_equal_probability_and_only_low_profile_markets_are_allowed(monkeypatch)
     )
     assert [p["match_id"] for p in balanced["picks"]] == [2, 4]
     assert [p["match_id"] for p in mixed["picks"]] == [1, 3]
+
+
+def test_nvidia_retry_corrects_odds_without_inverting_probability(monkeypatch):
+    # Reproduce coupons 81/82. Swapping entire groups would invert probability.
+    context = _quality_context([0.6803, 0.6643, 0.6364, 0.615])
+    for match, price in zip(context["matches"], [1.57, 1.65, 1.49, 1.51]):
+        match["markets"][0]["iddaa_odds"] = price
+    prompts = []
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return json.dumps(_response(("C1", "C2"), ("C3", "C4")))
+        assert "2.5905" in prompt["correction"] and "2.2499" in prompt["correction"]
+        return json.dumps(_response(("C1", "C3"), ("C2", "C4")))
+
+    monkeypatch.setattr(ai, "generate_match_analysis", generate)
+    result = ai.generate_ai_coupon_variants(
+        context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
+    )
+    assert len(prompts) == 2
+    assert [[p["match_id"] for p in c["picks"]] for c in result] == [[1, 3], [2, 4]]
+    assert all(p["ai_reason"] == "Doğrulanmış model verisi" for c in result for p in c["picks"])
+
+
+def test_nvidia_rejects_excessive_odds_even_if_display_totals_round_equal(monkeypatch):
+    context = _quality_context([0.68, 0.67, 0.63, 0.62])
+    for match, price in zip(context["matches"], [1.50, 1.50, 1.49, 1.51]):
+        match["markets"][0]["iddaa_odds"] = price
+    monkeypatch.setattr(ai, "generate_match_analysis",
+                        lambda *a, **kw: json.dumps(_response(("C1", "C2"), ("C3", "C4"))))
+    with pytest.raises(ai.MatchAnalysisAIError, match="toplam oranı.*Otomatik tamamlama yapılmadı"):
+        ai.generate_ai_coupon_variants(
+            context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
+        )

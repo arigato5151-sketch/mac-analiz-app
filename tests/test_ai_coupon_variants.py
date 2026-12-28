@@ -190,3 +190,5 @@ def test_price_floor_applies_before_prompt_and_during_automatic_completion(monke
     picks = [p for coupon in result for p in coupon["picks"]]
     assert {p["candidate_id"] for p in picks} == {"1-4", "1-5", "2-4", "2-5"}
     assert sum("otomatik" in p["ai_reason"] for p in picks) == 3
+    assert result[1]["picks"][0]["ai_reason"] == "Yorumla uyumlu."
+    assert not ai_match_analysis._coupon_order_error(*result)

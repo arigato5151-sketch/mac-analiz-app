@@ -6,6 +6,8 @@ import math
 import json
 import re
 import unicodedata
+from collections.abc import Iterable
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any
 
 from app.market_mapping import full_time_market, standard_market_price
@@ -173,6 +175,22 @@ def settled_coupon_status(selection_statuses: list[str]) -> str:
     if any(status == "won" for status in selection_statuses):
         return "won"
     return "void"
+
+
+def coupon_total_odds(prices: Iterable[Any]) -> Decimal | None:
+    """Multiply all quoted decimal prices. Never display a partial total."""
+    with localcontext() as context:
+        context.prec = 60
+        total = Decimal(1)
+        for price in prices:
+            try:
+                value = Decimal(str(price))
+            except InvalidOperation:
+                return None
+            if not value.is_finite() or value <= 1:
+                return None
+            total *= value
+        return total if total > 1 else None
 
 
 def coupon_selection_odds(
