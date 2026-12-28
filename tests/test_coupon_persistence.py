@@ -168,7 +168,7 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
     monkeypatch.setattr(main, "is_coupon_generator_authorized", lambda: True)
     monkeypatch.setattr(main, "get_optional_setting", lambda name: name)
     monkeypatch.setattr(main, "_cached_analysis_for_match", lambda record, row: record)
-    monkeypatch.setattr(main, "_model_markets", lambda *args: {"1X": 0.61, "2,5 gol üst": 0.57})
+    monkeypatch.setattr(main, "_model_markets", lambda *args: {"1X": 0.61, "2,5 gol üst": 0.60})
     monkeypatch.setattr(main, "coupon_selection_odds", lambda quote, rule: 1.65)
     monkeypatch.setattr(main, "load_ai_coupon_learning_summary", lambda: [])
     monkeypatch.setattr(main, "load_ai_coupon_runs", lambda day: [])
@@ -213,3 +213,9 @@ render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
     assert calls == ["GOOGLE_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY"]
     assert submissions[1]["ai_model"] == f"NVIDIA NIM: {NVIDIA_MODEL}"
     assert submissions[0]["request_id"] != submissions[1]["request_id"]
+
+    monkeypatch.setattr(main, "_model_markets", lambda *args: {"1X": 0.61, "2,5 gol üst": 0.503})
+    app.run()
+    assert not app.exception and app.button[0].disabled
+    assert any("NVIDIA koşullarını" in warning.value for warning in app.warning)
+    assert len(submissions) == 2

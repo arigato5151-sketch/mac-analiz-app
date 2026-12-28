@@ -9,6 +9,7 @@ import math
 import re
 import time
 import unicodedata
+from collections.abc import Iterable
 from typing import Any
 
 import pandas as pd
@@ -1849,6 +1850,9 @@ def coupon_price_eligible(price: Any, minimum: float | None) -> bool:
     return math.isfinite(value) and value > 1 and value >= minimum
 
 
+NVIDIA_MIN_PROBABILITY = 0.60
+
+
 def coupon_variants_for_market(candidate: dict[str, Any]) -> list[str]:
     probability = float(candidate["probability"])
     profiles = candidate.get("profiles", [])
@@ -1858,6 +1862,22 @@ def coupon_variants_for_market(candidate: dict[str, Any]) -> list[str]:
     if ("medium" in profiles or "low" in profiles) and probability >= 0.50:
         variants.append("mixed")
     return variants
+
+
+def coupon_capacity(candidates: Iterable[dict[str, Any]]) -> tuple[int, int, int]:
+    """Count eligible fixtures and distinct slots across the two coupons."""
+    mixed: dict[int, set[str]] = {}
+    balanced: set[int] = set()
+    for candidate in candidates:
+        variants = coupon_variants_for_market(candidate)
+        mid, market = coupon_market_key(candidate["match_id"], candidate["market"])
+        if "mixed" in variants:
+            mixed.setdefault(mid, set()).add(market)
+        if "balanced" in variants:
+            balanced.add(mid)
+    # Every balanced option is also mixed. Sharing a fixture requires two markets.
+    capacity = len(mixed) + sum(len(mixed[mid]) > 1 for mid in balanced)
+    return len(balanced), len(mixed), capacity
 
 
 def coupon_reason(reason: str, probability: float) -> str:
@@ -1898,6 +1918,8 @@ def _complete_nvidia_coupons(
             candidate = allowed.get(ref)
             if not candidate:
                 raise ValueError("Sadece listedeki candidate_id değerleri kullanılmalı.")
+            if candidate["probability"] < NVIDIA_MIN_PROBABILITY:
+                raise ValueError(f"{ref} NVIDIA olasılık sınırının altında.")
             if variant not in coupon_variants_for_market(candidate):
                 raise ValueError(f"{ref} için {variant} izni yok. eligible_variants alanını kontrol et.")
             options = evidence[ref]
@@ -2048,8 +2070,7 @@ def generate_ai_coupon_variants(
         "veya current_iddaa_quote_available false ise yorumdaki eski oran bilgisini tamamen yok say; "
         "oran için yalnızca ilgili seçimin iddaa_odds değerini ve odds_captured_at kayıt zamanını "
         "dikkate al. iddaa_odds null ise oran yorumu yapma. Oranları model olasılığı yerine kullanma. "
-        "minimum_odds her seçim için alt sınırdır. Yakın model olasılığında ve benzer senaryo "
-        "desteğinde daha yüksek oranı tercih et. Yalnızca en yüksek olasılıklı adaylara yönelme. "
+        "minimum_odds her seçim için alt sınırdır. "
         "Oran, haber, sakatlık, oyuncu ya da yeni olasılık uydurma. Model olasılığını listedeki değerle "
         "aynen kullan. Sadece available_ai_and_model_selections listesindeki "
         "candidate_id değerlerini aynen kullan; sadece eligible_variants içinde belirtilen "
@@ -2057,12 +2078,10 @@ def generate_ai_coupon_variants(
         "üret: variant değerleri balanced ve mixed olsun. Her kupon tam requested_legs "
         "seçim içersin; bir kuponda her match_id en fazla bir defa kullanılsın. Kuponların seçim "
         "kombinasyonları birbirinden farklı olsun ve iki kupon arasında aynı maçın aynı marketini "
-        "tekrarlama. balanced seçimleri 0.55-0.72, mixed "
-        "seçimleri en az 0.50 model olasılıklı adaylardan oluşsun. Geçmiş performans özetinde "
+        "tekrarlama. Geçmiş performans özetinde "
         "en az 10 sonucu bulunan market ailelerini karşılaştır; yakın model olasılıklarında "
         "daha yüksek gözlenen tutma oranlı aileyi tercih et. "
-        "mixed seçiminde yorumla uyumlu farklı olasılık profillerini "
-        "değerlendir. Kesinlik veya kazanç vaadi kullanma. Sadece geçerli JSON döndür. "
+        "Kesinlik veya kazanç vaadi kullanma. Sadece geçerli JSON döndür. "
         f"Her kupona tam {requested_legs} farklı maç seç. Toplam {2 * requested_legs} farklı "
         "candidate_id kullan. Ek seçenek veya yedek verme. Şablondaki her alanı doldur. "
     )
@@ -2089,10 +2108,31 @@ def generate_ai_coupon_variants(
         nvidia = provider_config.get("base_url") == NVIDIA_API_URL or provider_name == "NVIDIA NIM"
         selected_model = f"{provider_name}: {provider_model}"[:100]
         prompt = request_context
-        task = "Her seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma. "
+        task = (
+            "balanced seçimleri 0.55-0.72, mixed seçimleri en az 0.50 model olasılıklı olsun. "
+            "Yakın model olasılığında ve benzer senaryo desteğinde daha yüksek oranı tercih et. "
+            "Yalnızca en yüksek olasılıklı adaylara yönelme. mixed seçiminde yorumla uyumlu "
+            "farklı olasılık profillerini değerlendir. "
+            "Her seçime mevcut yoruma dayalı kısa reason ver. Olasılık ve yüzde yazma. "
+        )
         sample = {"candidate_id": "<listedeki kimlik>", "reason": "<kısa gerekçe>"}
         if nvidia:
+            # Apply the same policy when NIM is reached after a provider failure.
+            nim_allowed = {
+                ref: item for ref, item in allowed.items()
+                if evidence[ref] and item["probability"] >= NVIDIA_MIN_PROBABILITY
+            }
+            balanced_count, _, capacity = coupon_capacity(nim_allowed.values())
+            if balanced_count < requested_legs or capacity < 2 * requested_legs:
+                provider_errors.append(
+                    f"NVIDIA için en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} olasılıklı, "
+                    "doğrulanmış gerekçesi olan yeterli farklı seçim yok. Otomatik tamamlama yapılmadı."
+                )
+                continue
             task = (
+                f"Her iki kupon için en az {NVIDIA_MIN_PROBABILITY:.2f} model olasılığı şart. "
+                "Önce yüksek model olasılığını gözet. Yalnızca olasılıklar yakınsa daha yüksek "
+                "İddaa oranını tercih et. Mümkünse iki kuponda farklı maçlar kullan. "
                 "Her aday için evidence alanında o pazara ait doğrulanmış gerekçeler var. "
                 "Maç yorumuyla çelişki varsa doğrulanmış veriyi esas al. Seçtiğin pazarı "
                 "en iyi açıklayan gerekçenin anahtarını evidence_id olarak aynen ver. "
@@ -2106,18 +2146,16 @@ def generate_ai_coupon_variants(
                     {k: v for k, v in option.items() if k != "reason"}
                     | {"evidence": evidence[option["candidate_id"]]}
                     for option in match["available_ai_and_model_selections"]
-                    if evidence[option["candidate_id"]]
+                    if option["candidate_id"] in nim_allowed
                 ]
                 if options:
                     choices.append(match | {"available_ai_and_model_selections": options})
-            if not choices:
-                provider_errors.append("NVIDIA için doğrulanmış seçim gerekçesi bulunamadı.")
-                continue
+            ranked_refs = sorted(nim_allowed, key=lambda ref: nim_allowed[ref]["probability"], reverse=True)
             # Keep the ID constraints close to the response, after long match commentary.
             prompt = request_context | {
                 "matches": choices,
                 "eligible_ids": {
-                    variant: [ref for ref, item in allowed.items() if evidence[ref] and variant in coupon_variants_for_market(item)]
+                    variant: [ref for ref in ranked_refs if variant in coupon_variants_for_market(nim_allowed[ref])]
                     for variant in ("balanced", "mixed")
                 },
                 "required_picks_per_coupon": requested_legs,
@@ -2148,7 +2186,7 @@ def generate_ai_coupon_variants(
                 try:
                     payload = _parse_coupon_response(raw)
                     if nvidia:
-                        return _complete_nvidia_coupons(payload, allowed, requested_legs, selected_model, evidence)
+                        return _complete_nvidia_coupons(payload, nim_allowed, requested_legs, selected_model, evidence)
                 except ValueError as exc:
                     if not nvidia:
                         raise
@@ -2292,11 +2330,11 @@ def check_nvidia_coupons(provider: dict[str, Any]) -> int:
                     "market_family": family,
                     "evidence": {"M": f"Örnek maç {i} için model seçimi {market}."},
                     "probability": probability,
-                    "profiles": ["medium"],
+                    "profiles": ["low" if probability > 0.72 else "medium"],
                 }
                 for market, family, probability in (
                     ("1X", "double_chance", 0.63),
-                    ("Karşılıklı gol · Var", "btts", 0.52),
+                    ("Karşılıklı gol · Var", "btts", 0.74),
                 )
             ],
         }
