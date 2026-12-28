@@ -21,6 +21,13 @@ def _coupon_market_lower(value: str) -> str:
     return value.translate(str.maketrans({"I": "i", "İ": "i", "ı": "i"})).lower()
 
 
+_BTTS_OUTCOMES = {
+    _coupon_market_lower(f"Karşılıklı gol{separator}{label}"): outcome
+    for separator in (" · ", " ")
+    for label, outcome in (("Var", "yes"), ("Yok", "no"))
+}
+
+
 def describe_coupon_market(
     market: str, *, home_name: str, away_name: str, home_team_id: int, away_team_id: int
 ) -> dict[str, Any] | None:
@@ -35,10 +42,8 @@ def describe_coupon_market(
         return {"kind": "result", "outcome": "home"}
     if normalized.startswith("maç sonucu 2 · "):
         return {"kind": "result", "outcome": "away"}
-    if normalized == "karşılıklı gol · var":
-        return {"kind": "btts", "outcome": "yes"}
-    if normalized == "karşılıklı gol · yok":
-        return {"kind": "btts", "outcome": "no"}
+    if normalized in _BTTS_OUTCOMES:
+        return {"kind": "btts", "outcome": _BTTS_OUTCOMES[normalized]}
 
     exact_score = _EXACT_SCORE.fullmatch(label)
     if exact_score:
@@ -73,13 +78,13 @@ def describe_coupon_market(
             "outcome": _coupon_market_lower(team_total.group(3)),
         }
 
-    if normalized == f"{_coupon_market_lower(home_name)} kazanır ve kg yok":
+    if normalized == _coupon_market_lower(f"{home_name} kazanır ve kg yok"):
         return {"kind": "combined", "outcome": "home_win_away_zero"}
-    if normalized == f"{_coupon_market_lower(away_name)} kazanır ve kg yok":
+    if normalized == _coupon_market_lower(f"{away_name} kazanır ve kg yok"):
         return {"kind": "combined", "outcome": "away_win_home_zero"}
-    if normalized == f"{_coupon_market_lower(home_name)} kazanır ve 2,5 üst":
+    if normalized == _coupon_market_lower(f"{home_name} kazanır ve 2,5 üst"):
         return {"kind": "combined", "outcome": "home_win_over_2_5"}
-    if normalized == f"{_coupon_market_lower(away_name)} kazanır ve 2,5 üst":
+    if normalized == _coupon_market_lower(f"{away_name} kazanır ve 2,5 üst"):
         return {"kind": "combined", "outcome": "away_win_over_2_5"}
     return None
 

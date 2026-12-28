@@ -100,6 +100,29 @@ def test_coupon_markets_and_accumulator_outcomes() -> None:
     assert settled_coupon_status(["won", "pending"]) == "pending"
 
 
+def test_turkish_btts_labels_prices_and_results() -> None:
+    teams = dict(home_name="Iğdır", away_name="İzmir", home_team_id=1, away_team_id=2)
+    quote = {"odds": {"source": "iddaa.com", "markets": [
+        {"market_name": "Karşılıklı Gol / Toplam", "sport_type": 2, "market_id": 89,
+         "selections": [{"name": "Var", "odds": 1.66}, {"name": "Yok", "odds": 1.72}]}
+    ]}}
+    for suffix, outcome, price in [("Var", "yes", 1.66), ("Yok", "no", 1.72)]:
+        for prefix in ("Karşılıklı gol · ", "KARŞILIKLI GOL ", "karşilikli gol · "):
+            rule = describe_coupon_market(prefix + suffix, **teams)
+            assert rule == {"kind": "btts", "outcome": outcome}
+            assert coupon_selection_odds(quote, rule) == price
+            for home, away in [(0, 0), (1, 0), (0, 1), (1, 1)]:
+                match = dict(status="finished", home_score=home, away_score=away)
+                won = (home > 0 and away > 0) == (outcome == "yes")
+                assert settle_coupon_selection({"settlement": rule}, match) == (
+                    "won" if won else "lost"
+                )
+    assert describe_coupon_market("Karşılıklı gol · Belirsiz", **teams) is None
+    assert describe_coupon_market("Iğdır kazanır ve KG Yok", **teams) == {
+        "kind": "combined", "outcome": "home_win_away_zero"
+    }
+
+
 def test_coupon_selection_odds_matches_market_and_outcome() -> None:
     quote = {
         "odds": {
