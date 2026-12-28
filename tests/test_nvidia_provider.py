@@ -64,3 +64,50 @@ def test_nvidia_error_hides_account_details(monkeypatch):
     with pytest.raises(ai.MatchAnalysisAIError, match="HTTP 404") as error:
         ai.check_nvidia_coupons(nvidia_provider("test", coupons=True))
     assert "private-id" not in str(error.value)
+
+
+def _response(balanced=("C1", "C3"), mixed=("C2", "C4")):
+    return {"coupons": [
+        {"variant": variant, "picks": [
+            {"candidate_id": ref, "reason": f"Gerekçe {ref}"} for ref in refs
+        ]}
+        for variant, refs in (("balanced", balanced), ("mixed", mixed))
+    ]}
+
+
+@pytest.mark.parametrize("bad", [
+    "invalid-json",
+    '{"coupons":[]}',
+    json.dumps(_response(balanced=("C1",))),
+    json.dumps(_response(mixed=("C2", "C3", "C4"))),
+    json.dumps(_response(balanced=("C2", "C3"))),  # C2 is mixed-only.
+    json.dumps(_response(mixed=("C2", "C1"))),  # Same fixture within mixed.
+    json.dumps(_response(mixed=("C1", "C4"))),  # Repeated across coupons.
+    json.dumps(_response(mixed=("C2", "C999"))),
+    json.dumps(_response(), ensure_ascii=False).replace("Gerekçe C2", " "),
+    json.dumps(_response(), ensure_ascii=False).replace("Gerekçe C1", ai.AUTO_COMPLETION_REASON),
+])
+def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
+    prompts = []
+
+    def incomplete(context, **kwargs):
+        prompts.append(context)
+        return bad
+
+    monkeypatch.setattr(ai, "generate_match_analysis", incomplete)
+    with pytest.raises(ai.MatchAnalysisAIError, match="Otomatik tamamlama yapılmadı"):
+        ai.check_nvidia_coupons(nvidia_provider("test", coupons=True))
+    assert len(prompts) == 2
+    assert "correction" not in prompts[0] and prompts[1]["correction"]
+    assert prompts[0]["eligible_ids"]["balanced"] == ["C1", "C3"]
+    assert prompts[0]["required_picks_per_coupon"] == 2
+
+
+def test_nvidia_retry_uses_only_complete_second_response(monkeypatch):
+    replies = iter([_response(mixed=("C2",)), _response()])
+
+    def generate(context, **kwargs):
+        return json.dumps(next(replies))
+
+    monkeypatch.setattr(ai, "generate_match_analysis", generate)
+    assert ai.check_nvidia_coupons(nvidia_provider("test", coupons=True)) == 4
