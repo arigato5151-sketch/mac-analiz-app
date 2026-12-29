@@ -39,6 +39,24 @@ def _fixture(halftime_home: int | None, halftime_away: int | None) -> dict[str, 
     }
 
 
+def test_sync_results_never_applies_senior_score_to_youth_fixture(monkeypatch) -> None:
+    api = Mock()
+    api.get.return_value = [{"teams": {
+        "home": {"id": 57, "name": "Ipswich"},
+        "away": {"id": 49, "name": "Chelsea"},
+    }}]
+    senior = dict(_fixture(1, 0), home_team_id=57, away_team_id=49)
+    monkeypatch.setattr(fetch_results, "transform_fixtures", lambda _: (None, [senior]))
+    db = Mock()
+    db.select_all.side_effect = [
+        [],
+        [dict(senior, id=101, home_team_id=20094)],
+        [{"id": 20094, "name": "Ipswich Town U21"}, {"id": 49, "name": "Chelsea"}],
+    ]
+    fetch_results.sync_results(api, db, match_date=date(2026, 9, 12))
+    db.update.assert_not_called()
+
+
 def test_sync_results_keeps_existing_halftime_when_api_returns_null(monkeypatch) -> None:
     db = FakeDb({
         **_fixture(1, 0),

@@ -1,10 +1,12 @@
 from collections import Counter
 from datetime import date
 
+from data_pipeline.fetch_iddaa_fixtures import _team_ids
 from data_pipeline.fetch_iddaa_odds import (
     IDDAA_COMPETITION_IDS,
     TEAM_ALIASES,
     competition_league_ids,
+    contextual_team_name_match,
     build_odds_diagnostics,
     _collapse_exact_duplicate_fixtures,
     event_matches_fixture_order,
@@ -33,6 +35,37 @@ def test_sporting_names_do_not_cross_match_distinct_clubs() -> None:
 def test_exact_and_common_suffix_names_match() -> None:
     assert team_names_match("Bayern München", "Bayern Munich") is True
     assert team_names_match("Queens Park Rangers", "QPR") is True
+
+
+def test_ipswich_bulletin_uses_senior_history_even_with_cup_league_id() -> None:
+    teams = [
+        {"id": 57, "name": "Ipswich", "league_id": 48},
+        {"id": 11996, "name": "Ipswich Wanderers", "league_id": 45},
+        {"id": 20094, "name": "Ipswich Town U21", "league_id": 1156},
+        {"id": 1886843505, "name": "Ipswich Town", "league_id": 39},
+        {"id": 49, "name": "Chelsea", "league_id": 39},
+    ]
+    ids, created = _team_ids(teams, [
+        ({"hn": "Ipswich Town", "an": "Chelsea"}, 39),
+        ({"hn": "Chelsea", "an": "Ipswich Town U-21"}, 1156),
+    ])
+    assert ids == {"ipswich town": 57, "chelsea": 49, "ipswich town u21": 20094}
+    assert created == []
+    assert event_matches_fixture_order("Ipswich Town", "Chelsea", "Ipswich", "Chelsea")
+    assert not team_names_match("Ipswich Town", "Ipswich Wanderers")
+
+
+def test_youth_teams_cannot_match_senior_or_other_age_groups() -> None:
+    for left, right in [
+        ("Ipswich Town", "Ipswich Town U21"),
+        ("Ipswich", "Ipswich Town U-21"),
+        ("Manchester United Under 21", "Manchester United U23"),
+        ("Chelsea U19", "Chelsea"),
+    ]:
+        for match in (team_names_match, contextual_team_name_match):
+            assert not match(left, right)
+            assert not match(right, left)
+    assert team_names_match("Ipswich Town Under-21", "Ipswich Town U21")
 
 
 def test_turkish_cup_iddaa_team_names_match_app_fixtures() -> None:

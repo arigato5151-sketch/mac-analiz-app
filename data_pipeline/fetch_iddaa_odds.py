@@ -111,11 +111,19 @@ TEAM_SUFFIXES = {
 }
 
 
+_YOUTH_LABEL = re.compile(r"\b(?:under|u) ?(1[0-9]|2[0-3])\b")
+
+
 def normalize_team(value: str) -> str:
     """Remove diacritics and common club suffixes while keeping core name."""
-    tokens = normalize(value).split()
+    tokens = _YOUTH_LABEL.sub(r"u\1", normalize(value)).split()
     tokens = [token for token in tokens if token not in TEAM_SUFFIXES]
     return " ".join(tokens)
+
+
+def same_age_group(left_norm: str, right_norm: str) -> bool:
+    """Keep senior and youth sides distinct even for approximate name matches."""
+    return _YOUTH_LABEL.findall(left_norm) == _YOUTH_LABEL.findall(right_norm)
 
 
 TEAM_ALIASES: dict[str, tuple[str, ...]] = {
@@ -126,6 +134,7 @@ TEAM_ALIASES: dict[str, tuple[str, ...]] = {
         "independ. mendoza",
     ),
     "queens park rangers": ("qpr",),
+    "ipswich town": ("ipswich",),
     "swansea city": ("swansea",),
     "sheffield united": ("sheffield utd",),
     "derby county": ("derby",),
@@ -294,11 +303,12 @@ def team_names_match(left: str, right: str) -> bool:
         return False
     if left_norm == right_norm:
         return True
+    if not same_age_group(left_norm, right_norm):
+        return False
     for values in TEAM_ALIAS_GROUPS:
         if left_norm in values and right_norm in values:
             return True
-    # Provider names can add a geographic/organizational suffix (e.g.
-    # "Bayern Munich" vs "Bayern Munich II"). Require the shorter name to
+    # Provider names can add a geographic suffix. Require the shorter name to
     # have at least two meaningful tokens so common short names cannot match
     # an unrelated club by accident.
     left_tokens, right_tokens = set(left_norm.split()), set(right_norm.split())
@@ -328,6 +338,8 @@ def contextual_team_name_match(provider_name: str, fixture_name: str) -> bool:
     """Allow a weak name signal only as part of a unique fixture-level match."""
     provider_norm, fixture_norm = normalize_team(provider_name), normalize_team(fixture_name)
     if not provider_norm or not fixture_norm:
+        return False
+    if not same_age_group(provider_norm, fixture_norm):
         return False
     provider_tokens, fixture_tokens = provider_norm.split(), fixture_norm.split()
     shorter, longer = sorted((provider_tokens, fixture_tokens), key=len)

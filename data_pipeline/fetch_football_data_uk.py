@@ -54,7 +54,6 @@ FOOTBALL_DATA_TEAM_ALIASES: dict[str, tuple[str, ...]] = {
     "west ham united": ("west ham",),
     "brighton and hove albion": ("brighton",),
     "leicester city": ("leicester",),
-    "ipswich town": ("ipswich",),
     "ac milan": ("milan",),
     "internazionale": ("inter", "inter milan"),
     "hellas verona": ("verona",),
