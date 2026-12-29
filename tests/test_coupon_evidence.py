@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app.coupon_evidence import coupon_evidence
+from app.coupon_evidence import coupon_evidence, checked_coupon_reason
 from app.coupon_results import describe_coupon_market
 
 
@@ -34,12 +34,12 @@ def test_qpr_under_counts_own_goals_and_opponent_concessions_across_venues():
     history += [history[0], history[1] | {"status": "scheduled"},
                 history[1] | {"match_date": "2025-01-02T12:00:00Z"}]
     options = reasons("QPR 1,5 gol alt", history)
-    assert "QPR son 4 maçta 3 kez en fazla 1 gol attı" in options["F"]
-    assert "Swansea son 3 maçta 3 kez en fazla 1 gol yedi" in options["F"]
-    assert "0–1 gol olasılığı %70,0" in options["M"]
-    for text in options.values():
-        assert "BTTS" not in text and "1-2 (%20,0)" in text
-        assert len(text) <= 300
+    assert options["Son maçlarda QPR en fazla 1 gol attı"] == "3/4"
+    assert options["Son maçlarda Swansea en fazla 1 gol yedi"] == "3/3"
+    assert options["seçimin gerçekleşme olasılığı"] == "%70,0"
+    assert options["seçimi bozan en olası skor"] == "1-2"
+    assert "QPR beklenen gol" in options
+    assert "Swansea beklenen gol" not in options
 
 
 @pytest.mark.parametrize(("market", "support", "risk"), [
@@ -50,12 +50,44 @@ def test_qpr_under_counts_own_goals_and_opponent_concessions_across_venues():
 ])
 def test_market_scores_respect_result_rules(market, support, risk):
     options = reasons(market)
-    assert set(options) == {"M"}
-    assert f"destekleyen en olası skor {support}" in options["M"]
-    assert f"bozan en olası skor {risk}" in options["M"]
+    assert options["seçimi destekleyen en olası skor"] == support
+    assert options["seçimi bozan en olası skor"] == risk
 
 
 def test_total_and_team_thresholds_use_distinct_score_distributions():
-    assert "0–2 gol olasılığı %70,0" in reasons("2,5 gol üst")["M"]
-    assert "0–1 gol olasılığı %85,0" in reasons("Swansea 1,5 gol alt")["M"]
-    assert "QPR galibiyeti %35,0" in reasons("X2")["M"]
+    assert reasons("2,5 gol üst")["seçimin gerçekleşme olasılığı"] == "%30,0"
+    assert reasons("Swansea 1,5 gol alt")["seçimin gerçekleşme olasılığı"] == "%85,0"
+    assert reasons("X2")["QPR galibiyeti"] == "%35,0"
+
+
+@pytest.mark.parametrize("reason", [
+    None, "", "C1M", "Güvenli seçim.", "Swansea has a high chance of scoring with 0.95 expected goals.",
+    "Swansea için maç başına 3,20 gol beklentisi bu tercihi destekliyor.",
+    "Swansea için 0,95 gol beklentisi 1,5 gol üst tercihini destekliyor.",
+    "Swansea için 0,95 gol beklentisi var ve takım son 8 maçı kazandı.",
+    "Swansea için 0,95 gol beklentisi bu tercihi garanti ediyor.",
+    "Swansea takımı bu maçta temkinli bir oyun tercih edebilir.",
+    "Swansea gol beklentisi 0,95. " * 15,
+])
+def test_bad_reasons_cannot_be_replaced_by_local_prose(reason):
+    market = "Swansea 1,5 gol alt"
+    candidate = {"market": market, "settlement": {"kind": "team_goals", "outcome": "alt"}}
+    with pytest.raises(ValueError):
+        checked_coupon_reason(reason, candidate, reasons(market))
+
+
+def test_model_prose_survives_validation_verbatim():
+    market = "Swansea 1,5 gol alt"
+    candidate = {"market": market, "settlement": {"kind": "team_goals", "outcome": "alt"}}
+    reason = "Swansea için gol beklentisi 0,95 düzeyinde kaldığından ikinci golü bulması zor görünüyor."
+    assert checked_coupon_reason(reason, candidate, reasons(market)) == reason
+
+
+def test_recent_form_in_natural_turkish_must_match_recorded_ratio():
+    market = "2,5 gol üst"
+    candidate = {"market": market, "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}
+    facts = {"Son maçlarda Swansea maçlarında toplam en az 3 gol oldu": "4/5"}
+    reason = "Swansea'nin son 5 maçın 4'ünde en az 3 gol görmesi üst tercihini destekliyor."
+    assert checked_coupon_reason(reason, candidate, facts) == reason
+    with pytest.raises(ValueError):
+        checked_coupon_reason(reason.replace("4'ünde", "3'ünde"), candidate, facts)

@@ -19,6 +19,7 @@ import pandas as pd
 import requests
 
 from app.commentary_language import turkish_commentary, turkish_input_labels
+from app.coupon_evidence import checked_coupon_reason
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL
@@ -2060,6 +2061,7 @@ def _complete_nvidia_coupons(
     if not isinstance(coupons, list) or len(coupons) != 2:
         raise ValueError("Tam olarak iki kupon gerekli.")
     used: set[tuple[int, str]] = set()
+    used_reasons: set[str] = set()
     result: dict[str, dict[str, Any]] = {}
     refs: dict[str, list[str]] = {"balanced": [], "mixed": []}
     for coupon in coupons:
@@ -2073,7 +2075,7 @@ def _complete_nvidia_coupons(
         matches: set[int] = set()
         for pick in picks:
             if not isinstance(pick, dict):
-                raise ValueError("Her seçim bir candidate_id ve evidence_id içermeli.")
+                raise ValueError("Her seçim bir candidate_id ve reason içermeli.")
             ref = str(pick.get("candidate_id", "")).strip().upper()
             candidate = allowed.get(ref)
             if not candidate:
@@ -2082,11 +2084,13 @@ def _complete_nvidia_coupons(
                 raise ValueError(f"{ref} NVIDIA olasılık sınırının altında.")
             if variant not in coupon_variants_for_market(candidate):
                 raise ValueError(f"{ref} için {variant} izni yok. eligible_variants alanını kontrol et.")
-            options = evidence[ref]
-            evidence_id = str(pick.get("evidence_id", "")).strip().upper()
-            if evidence_id not in options:
-                raise ValueError(f"{ref} için yalnızca şu evidence_id değerleri geçerli: {', '.join(options)}.")
-            reason = options[evidence_id]
+            try:
+                reason = checked_coupon_reason(pick.get("reason"), candidate, evidence[ref])
+            except ValueError as exc:
+                raise ValueError(f"{ref}: {exc}") from exc
+            if reason.casefold() in used_reasons:
+                raise ValueError("Her maç ve pazar kendi gerekçesini içermeli.")
+            used_reasons.add(reason.casefold())
             key = coupon_market_key(candidate["match_id"], candidate["market"])
             if key in used:
                 raise ValueError(f"{ref} aynı maç ve pazarı tekrarlıyor.")
@@ -2188,8 +2192,8 @@ def generate_ai_coupon_variants(
             seen_ids.add(candidate_id)
             allowed[ref] = normalized
             evidence[ref] = {
-                ref + code: text for code, text in (market.get("evidence") or {}).items()
-                if code in ("M", "F") and isinstance(text, str) and 0 < len(text.strip()) <= 300
+                label: value for label, value in (market.get("evidence") or {}).items()
+                if isinstance(value, str) and label not in ("M", "F")
             }
             valid_markets.append({
                 "candidate_id": ref,
@@ -2298,7 +2302,7 @@ def generate_ai_coupon_variants(
             if balanced_count < requested_legs or capacity < 2 * requested_legs:
                 provider_errors.append(
                     f"NVIDIA için en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} olasılıklı, "
-                    "doğrulanmış gerekçesi olan yeterli farklı seçim yok. Otomatik tamamlama yapılmadı."
+                    "doğrulanmış verisi olan yeterli farklı seçim yok. Otomatik tamamlama yapılmadı."
                 )
                 continue
             valid_pairs = _nvidia_pairs(nim_allowed, requested_legs)
@@ -2313,16 +2317,21 @@ def generate_ai_coupon_variants(
                 "Maç yorumlarını ve doğrulanmış verileri incele. valid_pairs içinden en iyi "
                 "desteklenen TEK satırı seç. Olasılık ve oran çarpımları önceden doğrulandı. "
                 "Satırları karıştırma. Satırdaki balanced ve mixed adaylarını aynı gruplarda "
-                "tut. Her candidate_id için yalnızca kendi evidence anahtarlarından birini "
-                "evidence_id olarak yaz. F son maçlar, M skor dağılımıdır. Yorumla çelişkide "
-                "doğrulanmış veriyi esas al. Açıklama ekleme. Tüm seçimleri içeren JSON döndür. "
+                "tut. Her seçim için reason metnini KENDİN Türkçe yaz (60–220 karakter). "
+                "Bir veya iki doğal cümlede takımın adını an ve maç verisinin seçilen pazarı "
+                "neden desteklediğini açıkla. Yorumdan cümle kopyalama. Her seçimde yalnızca "
+                "o adayın veriler alanından en az bir sayısal dayanağı aynen kullan. "
+                "Beklenen gol varsa bu değeri kullan, yoksa olasılığı yüzde işaretiyle yaz. "
+                "Pazar çizgisi dışında veriler alanında olmayan sayı, oran veya istatistik yazma. "
+                "Takım golü ile maç toplamını ayır. Maç sonucu 2 deplasman galibiyetidir. "
+                "Kesinlik iddiası, İngilizce, kod veya hazır gerekçe kullanma. Sadece JSON döndür. "
             )
-            sample = {"candidate_id": "<aday>", "evidence_id": "<adayın evidence anahtarı>"}
+            sample = {"candidate_id": "<aday>", "reason": "<veriye dayalı özgün Türkçe yorum>"}
             choices = []
             for match in compact_matches:
                 options = [
-                    {k: v for k, v in option.items() if k not in ("reason", "eligible_variants")}
-                    | {"evidence": evidence[option["candidate_id"]]}
+                    {k: v for k, v in option.items() if k in ("candidate_id", "market", "iddaa_odds")}
+                    | {"veriler": evidence[option["candidate_id"]]}
                     for option in match["available_ai_and_model_selections"]
                     if option["candidate_id"] in offered
                 ]
@@ -2523,7 +2532,10 @@ def check_nvidia_coupons(provider: dict[str, Any]) -> int:
                     "candidate_id": f"{i}-{family}",
                     "market": market,
                     "market_family": family,
-                    "evidence": {"M": f"Örnek maç {i} için model seçimi {market}."},
+                    "evidence": {
+                        "seçimin gerçekleşme olasılığı": f"%{100 * probability:.0f}",
+                        "ev sahibinin beklenen golü": "1,10",
+                    },
                     "probability": probability,
                     "profiles": ["low" if probability > 0.72 else "medium"],
                 }
