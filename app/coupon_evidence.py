@@ -230,8 +230,17 @@ def writing_focus(
         return "seçime özgü model verisi", base
     # Prefer a strong signal, but alternate sources when several fixtures
     # share the same market. Never count a different team name as a new angle.
-    _, topic, selected = min(choices, key=lambda item: (item[0] + 2 * counts.get(item[1], 0), item[0]))
-    counts[topic] = counts.get(topic, 0) + 1
+    def family(item):
+        _, topic, data = item
+        if any(key.startswith("Son maçlarda ") for key in data):
+            return "recent"
+        if "gol beklentisi ve pazar sınırı" in data:
+            return "expectation"
+        return topic
+
+    best = min(choices, key=lambda item: (item[0] + 3 * counts.get(family(item), 0), item[0]))
+    _, topic, selected = best
+    counts[family(best)] = counts.get(family(best), 0) + 1
     return topic, selected
 
 
@@ -254,7 +263,11 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
     elif topic.startswith("iki takım"):
         question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
     elif topic.startswith("çifte şans"):
-        question = "Bu iki olasılık hangi takımın yenilmeme beklentisini destekliyor?"
+        first, second = facts.values()
+        question = (
+            f"{first} ile {second} olasılıkları hangi takımın puan almasını destekliyor? "
+            "Her iki yüzdeyi de neye ait olduğunu belirterek yaz."
+        )
         if rule.get("outcome") == "12":
             question = "İki galibiyet olasılığı beraberlik dışındaki seçimi nasıl destekliyor?"
     elif topic.startswith("olası skor"):
@@ -267,7 +280,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
 def reason_pattern(reason: str, fixture: str) -> tuple[str, ...]:
     """Ignore substituted names, figures, possessives and punctuation."""
     def fold(text: str) -> str:
-        return text.replace("İ", "i").replace("I", "ı").lower()
+        return re.sub(r"\butd\b", "united", text.lower().replace("i̇", "i"))
 
     text = fold(reason)
     teams = [fold(name.strip()) for name in re.split(r"\s+[–—-]\s+", fixture) if name.strip()]
@@ -283,7 +296,13 @@ def repeated_pattern(pattern: tuple[str, ...], previous: list[tuple[str, ...]]) 
     return any(
         pattern == other or (
             min(len(pattern), len(other)) >= 7
-            and SequenceMatcher(None, other, pattern, autojunk=False).ratio() >= 0.80
+            and (
+                SequenceMatcher(None, other, pattern, autojunk=False).ratio() >= 0.80
+                or (
+                    pattern[:4] == other[:4] and pattern[-1] == other[-1]
+                    and SequenceMatcher(None, other[4:-1], pattern[4:-1], autojunk=False).find_longest_match().size >= 4
+                )
+            )
         )
         for other in previous
     )
@@ -360,7 +379,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         for label in facts:
             if label.startswith("Son maçlarda ") and label.endswith(" kazanamadı"):
                 subject = label.removeprefix("Son maçlarda ").removesuffix(" kazanamadı")
-                others = [n for n in candidate.get("match", "").split(" – ") if n and n != subject]
+                others = [n for n in re.split(r"\s+[–—-]\s+", candidate.get("match", "")) if n and n != subject]
                 for mention in re.finditer(rf"\b{re.escape(subject)}\b", reason, re.I):
                     clause = re.split(r"[,;.!?]", reason[mention.end():], maxsplit=1)[0]
                     for team in others:

@@ -207,3 +207,25 @@ def test_winless_home_run_can_support_away_without_claiming_home_is_unbeaten():
     assert checked_coupon_reason(correct, selection, source) == correct
     with pytest.raises(ValueError, match="Galibiyetsiz"):
         checked_coupon_reason("Estoril son 5 maçında yenilmediği için Alverca bu maçta zorlanabilir.", selection, source)
+
+
+def test_different_streaks_on_one_coupon_get_different_evidence():
+    counts = {}
+    writing_focus({"Son maçlarda ST Johnstone en az 2 gol yedi": "5/5"},
+                  {"kind": "team_goals", "outcome": "üst", "line": 1.5}, counts)
+    stats = {"Son maçlarda Estoril kazanamadı": "5/5", "beraberlik": "%24,3", "Alverca galibiyeti": "%48,4"}
+    topic, facts = writing_focus(stats, {"kind": "double_chance", "outcome": "X2"}, counts)
+    assert topic == "çifte şansı oluşturan iki sonuç"
+    assert facts == {"beraberlik": "%24,3", "Alverca galibiyeti": "%48,4"}
+    first = reason_pattern(
+        "Son 5 maçta ST Johnstone en az 2 gol yedi ve bu durum Heart Of Midlothian'ın 1,5 gol üst seçimini desteklemektedir.",
+        "ST Johnstone – Heart Of Midlothian",
+    )
+    second = reason_pattern(
+        "Son 5 maçta Estoril kazanamadı ve bu durum Alverca'nın yenilmez kalma tercihini desteklemektedir.",
+        "Estoril – Alverca",
+    )
+    assert repeated_pattern(second, [first])
+    assert not repeated_pattern(reason_pattern(
+        "Alverca galibiyetine verilen %48,4 paya %24,3 beraberlik ihtimali de ekleniyor.", "Estoril – Alverca"
+    ), [first])
