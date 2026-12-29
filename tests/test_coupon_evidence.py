@@ -118,3 +118,10 @@ def test_verified_form_is_independent_of_notation(frequency):
     assert checked_coupon_reason(reason, candidate, facts) == reason
     with pytest.raises(ValueError, match="%90"):
         checked_coupon_reason(reason.replace(frequency, "%90"), candidate, facts)
+
+
+def test_st_johnstone_goal_pick_keeps_writing_inputs_focused():
+    data = {"Maç toplamı beklenen gol": "3,79", "seçimin gerçekleşme olasılığı": "%73,0"}
+    extra = {"Son maçlarda Hearts maçlarında toplam en az 3 gol oldu": "4/5",
+             "seçimi destekleyen en olası skor": "1-2"}
+    assert nvidia_match_facts(data | extra) == data
