@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 import requests
 
+from app.commentary_language import turkish_commentary, turkish_input_labels
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL
@@ -1445,6 +1446,25 @@ def generate_match_ai_package(
     return package
 
 
+class _CommentaryContentError(MatchAnalysisAIError):
+    """A content error for one match must not disable a healthy provider."""
+
+
+class _CommentaryLanguageError(_CommentaryContentError):
+    """A well-formed response contained non-Turkish commentary."""
+
+
+_TURKISH_OUTPUT = (
+    "Çıktı dili Türkçe (tr-TR). "
+    "Takım ve lig adlarını, JSON anahtarlarını ve verilen pazar adlarını koru. "
+    "analysis metnini ve her reason değerini yalnızca doğal Türkçe cümlelerle yaz. "
+    "Veri alanlarının adlarını metne kopyalama. Beklenen gol, karşılıklı gol, "
+    "ev sahibi, deplasman, alt ve üst terimlerini kullan. "
+    "Maç sonucu 1 ev sahibi galibiyeti, 2 deplasman galibiyetidir. Kodlar gol farkı belirtmez. "
+    "Yoruma '## Özet' başlığıyla başla. Gerekçede seçimi destekleyen veriyi Türkçe açıkla."
+)
+
+
 def generate_match_ai_packages(
     contexts: list[dict[str, Any]], *, api_key: str = "", model: str = "gemini-3.8-flash",
     fallback_providers: list[dict[str, Any]] | None = None,
@@ -1567,13 +1587,11 @@ def generate_match_ai_packages(
         },
         "required": ["matches"],
     }
-    request_context = {"matches": contexts}
     providers = [
         {"provider": "google", "name": "Google Gemini", "api_key": api_key, "model": model},
         *(fallback_providers or []),
     ]
     provider_errors: list[str] = []
-    raw = ""
     for provider_config in providers:
         provider_key = provider_config.get("api_key", "")
         if not provider_key:
@@ -1667,8 +1685,38 @@ def generate_match_ai_packages(
                 "Yalnızca bu JSON nesnesini döndür."
             )
             provider_output_tokens = 1200
-        try:
-            raw = generate_match_analysis(
+        nvidia = (
+            str(provider_config.get("base_url") or "").rstrip("/") == NVIDIA_API_URL
+            or provider_name == "NVIDIA NIM"
+        )
+        request_context: dict[str, Any] = {"matches": contexts}
+        if nvidia:
+            # Single-match runs used to send the full English model description,
+            # unlike the already compacted per-match calls in a fallback batch.
+            request_context["matches"] = [
+                turkish_input_labels(_compact_fallback_match_context(c)) for c in contexts
+            ]
+            request_context["yazım_kuralı"] = _TURKISH_OUTPUT
+            provider_instructions = _TURKISH_OUTPUT + (
+                " Yalnızca verilen maçı ve sayısal verileri kullan. Oyuncu, sakatlık, kadro "
+                "ve haber uydurma. Dört Markdown başlığı kullan, her biri altında en fazla "
+                "iki kısa cümle yaz. 'Özet' bölümünde en olası maç sonucunu ve yüzdesini belirt. "
+                "'Form ve Oyun Profili' bölümünde son maçların sayı ve ortalamalarını karşılaştır. "
+                "İç saha, dış saha ve genel formu ayır. 'Öne Çıkan Senaryolar ve Pazarlar' "
+                "bölümünde modelin beklenen gollerini ve varsa aynı pazardaki İddaa olasılığını "
+                "karşılaştır. 'Varyans ve Risk Notu' bölümünde belirsizliği açıkla. "
+                "Eksik verileri atla. Skoru veya kazancı kesin gibi sunma. "
+                "Yalnızca candidate_markets içindeki adları aynen kullan. Düşük risk için "
+                "en az %60, orta risk için %30 ile %72 arasında olasılıklı farklı birer seçim "
+                "ve her biri için Türkçe bir cümle yaz. Uygun seçim yoksa diziyi boş bırak. "
+                "Girdideki match_id sayısını koru. Yalnızca şu biçimde JSON döndür. "
+                '{"matches":[{"match_id":123,"risk_selections":{"low":[{"market":"...",'
+                '"reason":"Türkçe gerekçe"}],"medium":[{"market":"...",'
+                '"reason":"Türkçe gerekçe"}]},"analysis":"## Özet\\n..."}]}'
+            )
+
+        def request_commentary() -> str:
+            return generate_match_analysis(
                 request_context,
                 api_key=provider_key,
                 model=provider_config.get("model", model),
@@ -1689,30 +1737,55 @@ def generate_match_ai_packages(
                     )
                 ),
             )
+
+        try:
+            raw = request_commentary()
+            try:
+                packages = _parse_match_packages(raw, contexts)
+            except _CommentaryLanguageError:
+                if not nvidia:
+                    raise
+                print("NVIDIA NIM: Türkçe dil kontrolü başarısız, yorum bir kez yenileniyor.")
+                # Translate the actual response without asking for a new prediction.
+                provider_instructions = _TURKISH_OUTPUT + (
+                    " Verilen JSON içindeki analysis ve reason metinlerini Türkçeye çevir. "
+                    "Maç sonucu kodunu gol farkıyla karıştıran ifadeleri düzelt. "
+                    "Sayıları, maç kimliğini, seçimleri ve JSON yapısını değiştirme. "
+                    "Yalnızca düzeltilmiş JSON nesnesini döndür."
+                )
+                request_context = {"yeniden_yaz": json.loads(raw)}
+                packages = _parse_match_packages(request_commentary(), contexts)
             if provider_name != "Google Gemini":
                 print(f"AI commentary generated using fallback provider: {provider_name}")
-            break
+            return packages
+        except _CommentaryContentError as exc:
+            provider_errors.append(f"{provider_name}: {exc}")
         except MatchAnalysisAIError as exc:
             provider_errors.append(f"{provider_name}: {exc}")
             provider_config["_last_error"] = str(exc)
             provider_config["_disabled"] = True
-    if not raw:
-        if not provider_errors:
-            raise MatchAnalysisAIError("Hiçbir yapay zekâ sağlayıcısı için API anahtarı yapılandırılmamış.")
-        raise MatchAnalysisAIError(
-            "Tüm yapılandırılmış yapay zekâ sağlayıcıları başarısız oldu. "
-            + " | ".join(provider_errors)
-        )
+    if not provider_errors:
+        raise MatchAnalysisAIError("Hiçbir yapay zekâ sağlayıcısı için API anahtarı yapılandırılmamış.")
+    raise MatchAnalysisAIError(
+        "Tüm yapılandırılmış yapay zekâ sağlayıcıları başarısız oldu. "
+        + " | ".join(provider_errors)
+    )
+
+
+def _parse_match_packages(
+    raw: str, contexts: list[dict[str, Any]]
+) -> dict[int, dict[str, Any]]:
     try:
         payload = json.loads(raw)
     except ValueError as exc:
-        raise MatchAnalysisAIError("Yapay zekâ maç paketlerini JSON olarak döndürmedi.") from exc
+        raise _CommentaryContentError("Yapay zekâ maç paketlerini JSON olarak döndürmedi.") from exc
     context_by_id = {
         int(item["match_id"]): item
         for item in contexts
         if item.get("match_id") is not None
     }
     packages: dict[int, dict[str, Any]] = {}
+    language_failures = []
     matches = payload.get("matches", []) if isinstance(payload, dict) else []
     if (
         not matches
@@ -1729,19 +1802,27 @@ def generate_match_ai_packages(
         except (KeyError, TypeError, ValueError):
             continue
         context = context_by_id.get(match_id)
-        analysis = str(item.get("analysis", "")).strip()
+        analysis = item.get("analysis")
+        analysis = analysis.strip() if isinstance(analysis, str) else ""
         if context is None or not analysis:
             continue
         selections = _validate_risk_selections(
             item.get("risk_selections", {}),
             context.get("model", {}).get("candidate_markets", {}),
         )
+        if not turkish_commentary(analysis[:12000], selections):
+            language_failures.append(match_id)
+            continue
         packages[match_id] = {
             "analysis": analysis[:12000],
             "risk_selections": selections,
         }
+    if not packages and language_failures:
+        raise _CommentaryLanguageError(
+            f"Türkçe yorum veya seçim gerekçesi doğrulanamadı. Maçlar {language_failures}"
+        )
     if not packages:
-        raise MatchAnalysisAIError("Yapay zekâ geçerli maç paketi döndürmedi.")
+        raise _CommentaryContentError("Yapay zekâ geçerli maç paketi döndürmedi.")
     return packages
 
 

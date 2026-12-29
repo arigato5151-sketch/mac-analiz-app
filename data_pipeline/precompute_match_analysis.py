@@ -29,6 +29,7 @@ from app.ai_match_analysis import (
     previous_match_ids_for_fixture,
     previous_lineup_context,
 )
+from app.commentary_language import turkish_commentary
 from config.nvidia import nvidia_provider
 from config.settings import get_optional_setting, get_supabase_admin_settings
 from db.db_client import DatabaseError, SupabaseRestClient
@@ -561,7 +562,9 @@ def collect_match_analysis_cache(
             lineup_revision = _commentary_lineup_revision(row)
             odds_revision = iddaa_odds_revision(latest_odds.get(match_id))
             cached = previous.get(match_id, {}).get("analysis_json")
-            if cached and (
+            if cached and turkish_commentary(
+                cached.get("ai_analysis"), cached.get("ai_risk_selections", {})
+            ) and (
                 preserve_existing_ai or (
                     cached.get("commentary_feedback_revision") == feedback_revision
                     and cached.get("commentary_lineup_revision") == lineup_revision
