@@ -18,7 +18,7 @@ from typing import Any
 import pandas as pd
 import requests
 
-from app.commentary_language import turkish_commentary
+from app.commentary_language import turkish_commentary, turkish_input_labels
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL
@@ -1455,7 +1455,7 @@ class _CommentaryLanguageError(_CommentaryContentError):
 
 
 _TURKISH_OUTPUT = (
-    "Write every sentence in Turkish, including every reason. "
+    "Çıktı dili Türkçe (tr-TR). "
     "Takım ve lig adlarını, JSON anahtarlarını ve verilen pazar adlarını koru. "
     "analysis metnini ve her reason değerini yalnızca doğal Türkçe cümlelerle yaz. "
     "Veri alanlarının adlarını metne kopyalama. Beklenen gol, karşılıklı gol, "
@@ -1692,12 +1692,29 @@ def generate_match_ai_packages(
         if nvidia:
             # Single-match runs used to send the full English model description,
             # unlike the already compacted per-match calls in a fallback batch.
-            request_context["matches"] = [_compact_fallback_match_context(c) for c in contexts]
+            request_context["matches"] = [
+                turkish_input_labels(_compact_fallback_match_context(c)) for c in contexts
+            ]
             request_context["yazım_kuralı"] = _TURKISH_OUTPUT
-            provider_instructions = _TURKISH_OUTPUT + " " + provider_instructions
+            provider_instructions = _TURKISH_OUTPUT + (
+                " Yalnızca verilen maçı ve sayısal verileri kullan. Oyuncu, sakatlık, kadro "
+                "ve haber uydurma. Dört Markdown başlığı kullan, her biri altında en fazla "
+                "iki kısa cümle yaz. 'Özet' bölümünde en olası maç sonucunu ve yüzdesini belirt. "
+                "'Form ve Oyun Profili' bölümünde son maçların sayı ve ortalamalarını karşılaştır. "
+                "İç saha, dış saha ve genel formu ayır. 'Öne Çıkan Senaryolar ve Pazarlar' "
+                "bölümünde modelin beklenen gollerini ve varsa aynı pazardaki İddaa olasılığını "
+                "karşılaştır. 'Varyans ve Risk Notu' bölümünde belirsizliği açıkla. "
+                "Eksik verileri atla. Skoru veya kazancı kesin gibi sunma. "
+                "Yalnızca candidate_markets içindeki adları aynen kullan. Düşük risk için "
+                "en az %60, orta risk için %30 ile %72 arasında olasılıklı farklı birer seçim "
+                "ve her biri için Türkçe bir cümle yaz. Uygun seçim yoksa diziyi boş bırak. "
+                "Girdideki match_id sayısını koru. Yalnızca şu biçimde JSON döndür. "
+                '{"matches":[{"match_id":123,"risk_selections":{"low":[{"market":"...",'
+                '"reason":"Türkçe gerekçe"}],"medium":[]},"analysis":"## Özet\\n..."}]}'
+            )
 
-        def request_packages() -> dict[int, dict[str, Any]]:
-            raw = generate_match_analysis(
+        def request_commentary() -> str:
+            return generate_match_analysis(
                 request_context,
                 api_key=provider_key,
                 model=provider_config.get("model", model),
@@ -1718,20 +1735,23 @@ def generate_match_ai_packages(
                     )
                 ),
             )
-            return _parse_match_packages(raw, contexts)
 
         try:
+            raw = request_commentary()
             try:
-                packages = request_packages()
+                packages = _parse_match_packages(raw, contexts)
             except _CommentaryLanguageError:
                 if not nvidia:
                     raise
                 print("NVIDIA NIM: Türkçe dil kontrolü başarısız, yorum bir kez yenileniyor.")
-                request_context["yeniden_yaz"] = (
-                    "Önceki metinde İngilizce vardı. Verileri yeniden yorumla. "
-                    "Başlıklar, tüm paragraflar ve seçim gerekçeleri Türkçe olmalı."
+                # Translate the actual response without asking for a new prediction.
+                provider_instructions = _TURKISH_OUTPUT + (
+                    " Verilen JSON içindeki analysis ve reason metinlerini Türkçeye çevir. "
+                    "Sayıları, maç kimliğini, seçimleri ve JSON yapısını değiştirme. "
+                    "Yalnızca düzeltilmiş JSON nesnesini döndür."
                 )
-                packages = request_packages()
+                request_context = {"yeniden_yaz": json.loads(raw)}
+                packages = _parse_match_packages(request_commentary(), contexts)
             if provider_name != "Google Gemini":
                 print(f"AI commentary generated using fallback provider: {provider_name}")
             return packages

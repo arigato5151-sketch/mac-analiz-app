@@ -33,6 +33,8 @@ def test_turkish_accepts_team_names_and_technical_abbreviations():
 
 @pytest.mark.parametrize("text", [
     "Ipswich Town host Chelsea in a Premier League fixture.",
+    "## Özet\nIpswich Town host Chelsea in a Premier League fixture.",
+    "Fenerbahçe are favourites.",
     "## Özet\nChelsea have been strong in their last five fixtures.",
     "Form iyi. Model predicts a draw.",
     "Modelin away_win olasılığı %44.",
@@ -55,8 +57,13 @@ def test_nvidia_validates_before_accepting_a_package(monkeypatch, first):
     def generate(context, **kwargs):
         calls.append(dict(context))
         assert "Türkçe" in kwargs["instructions_override"]
-        assert "Türkçe" in context["yazım_kuralı"]
-        assert "method" not in context["matches"][0]["model"]
+        if len(calls) == 1:
+            assert "Türkçe" in context["yazım_kuralı"]
+            assert "method" not in context["matches"][0]["model"]
+            assert context["matches"][0]["match"]["ev sahibi"] == "Ipswich"
+            assert context["matches"][0]["model"]["candidate_markets"] == CONTEXT["model"]["candidate_markets"]
+        else:
+            assert context["yeniden_yaz"] == json.loads(first)
         return first if len(calls) == 1 else response()
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
