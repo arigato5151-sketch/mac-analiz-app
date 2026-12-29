@@ -16,7 +16,7 @@ from data_pipeline.evaluate_predictions import evaluate_completed_predictions
 from data_pipeline.settle_ai_coupons import settle_pending_ai_coupons
 from data_pipeline.api_client import ApiFootballClient, ApiFootballError
 from data_pipeline.fetch_fixtures import SyncSummary, transform_fixtures
-from data_pipeline.fetch_iddaa_odds import normalize_team, team_names_match
+from data_pipeline.fetch_iddaa_odds import normalize_team, same_age_group, team_names_match
 from db.db_client import DatabaseError, SupabaseRestClient
 
 EXPECTED_GOALS_STAT_TYPES = frozenset({"expected_goals", "xg"})
@@ -136,6 +136,7 @@ def sync_results(
             stored_normalized = normalize_team(stored_name)
             return team_names_match(api_name, stored_name) or (
                 min(len(api_normalized), len(stored_normalized)) >= 5
+                and same_age_group(api_normalized, stored_normalized)
                 and (
                     f" {api_normalized} " in f" {stored_normalized} "
                     or f" {stored_normalized} " in f" {api_normalized} "
