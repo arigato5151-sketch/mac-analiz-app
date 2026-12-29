@@ -11,6 +11,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
 from heapq import nlargest
 from itertools import combinations
 from typing import Any
@@ -19,10 +20,10 @@ import pandas as pd
 import requests
 
 from app.commentary_language import turkish_commentary, turkish_input_labels
-from app.coupon_evidence import checked_coupon_reason, nvidia_match_facts
+from app.coupon_evidence import checked_coupon_reason, reason_pattern, repeated_pattern, writing_brief, writing_focus
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
-from config.nvidia import NVIDIA_API_URL
+from config.nvidia import NVIDIA_API_URL, NVIDIA_REASON_MODEL
 
 
 class MatchAnalysisAIError(RuntimeError):
@@ -2052,31 +2053,48 @@ def _nvidia_pairs(allowed: dict[str, dict[str, Any]], legs: int) -> list[dict[st
     ]
 
 
+def _write_nvidia_reason(
+    context: dict[str, Any], provider: dict[str, Any],
+) -> str:
+    """One isolated writing request. Neither other fixtures nor odds enter it."""
+    return generate_match_analysis(
+        context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
+        provider=provider["provider"], base_url=provider["base_url"],
+        extra_body=provider.get("extra_body"), max_output_tokens=350,
+        request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
+        instructions_override=(
+            "Türkçe bir spor yorumcususun. Soruya 12–24 kelimelik tek bir Türkçe cümleyle yanıt ver. "
+            "İstatistikteki tüm sayıları eksiksiz ve aynen rakamla yaz. Takım adı kullan. "
+            "Yalnız verilen bilgiyi yorumla. Tahmini kesin sonuç gibi sunma. Sadece cümleyi yaz."
+        ),
+    )
+
+
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
     evidence: dict[str, dict[str, str]], valid_pairs: list[dict[str, Any]],
+    provider: dict[str, Any],
 ) -> list[dict[str, Any]]:
     """Accept only complete, reasoned NIM picks. Never substitute a model candidate."""
-    coupons = payload.get("coupons") if isinstance(payload, dict) else None
-    if not isinstance(coupons, list) or len(coupons) != 2:
-        raise ValueError("Tam olarak iki kupon gerekli.")
+    if not isinstance(payload, dict) or set(payload) != {"balanced", "mixed"}:
+        raise ValueError("balanced ve mixed seçim listeleri gerekli.")
     used: set[tuple[int, str]] = set()
-    used_reasons: set[str] = set()
+    patterns: list[tuple[str, ...]] = []
+    team_names = {
+        name for item in allowed.values() if " – " in item["match"]
+        for name in item["match"].split(" – ") if len(name) > 2
+    }
     result: dict[str, dict[str, Any]] = {}
     refs: dict[str, list[str]] = {"balanced": [], "mixed": []}
-    for coupon in coupons:
-        variant = coupon.get("variant") if isinstance(coupon, dict) else None
-        if variant not in ("balanced", "mixed") or variant in result:
-            raise ValueError("balanced ve mixed birer kez yer almalı.")
-        picks = coupon.get("picks")
+    for variant in ("balanced", "mixed"):
+        picks = payload[variant]
         if not isinstance(picks, list) or len(picks) != legs:
             raise ValueError(f"{variant} kuponunda tam {legs} seçim olmalı.")
         selected = []
         matches: set[int] = set()
-        for pick in picks:
-            if not isinstance(pick, dict):
-                raise ValueError("Her seçim bir candidate_id ve reason içermeli.")
-            ref = str(pick.get("candidate_id", "")).strip().upper()
+        for ref in picks:
+            if not isinstance(ref, str):
+                raise ValueError("Her seçim bir aday kodu olmalı.")
             candidate = allowed.get(ref)
             if not candidate:
                 raise ValueError("Sadece listedeki candidate_id değerleri kullanılmalı.")
@@ -2084,13 +2102,6 @@ def _complete_nvidia_coupons(
                 raise ValueError(f"{ref} NVIDIA olasılık sınırının altında.")
             if variant not in coupon_variants_for_market(candidate):
                 raise ValueError(f"{ref} için {variant} izni yok. eligible_variants alanını kontrol et.")
-            try:
-                reason = checked_coupon_reason(pick.get("reason"), candidate, evidence[ref])
-            except ValueError as exc:
-                raise ValueError(f"{ref}: {exc}") from exc
-            if reason.casefold() in used_reasons:
-                raise ValueError("Her maç ve pazar kendi gerekçesini içermeli.")
-            used_reasons.add(reason.casefold())
             key = coupon_market_key(candidate["match_id"], candidate["market"])
             if key in used:
                 raise ValueError(f"{ref} aynı maç ve pazarı tekrarlıyor.")
@@ -2099,16 +2110,41 @@ def _complete_nvidia_coupons(
             used.add(key)
             matches.add(key[0])
             refs[variant].append(ref)
-            selected.append(candidate | {
-                "ai_reason": reason,
-                "status": "pending",
-            })
+            selected.append(candidate | {"status": "pending"})
         result[variant] = {"variant": variant, "picks": selected, "ai_model": model}
     issue = _coupon_order_error(result["balanced"], result["mixed"])
     if issue:
         raise ValueError(issue)
     if not any(all(set(refs[v]) == set(pair[v]) for v in refs) for pair in valid_pairs):
         raise ValueError("Seçimler aynı doğrulanmış kupon çiftine ait olmalı.")
+    # Reject incomplete or ineligible pairs before starting any writing calls.
+    # Allocate the evidence only among actual picks, not discarded candidates.
+    counts: dict[str, int] = {}
+    jobs = []
+    for variant, group in refs.items():
+        for ref, candidate in zip(group, result[variant]["picks"]):
+            topic, facts = writing_focus(evidence[ref], candidate["settlement"], counts)
+            context = writing_brief(candidate, topic, facts)
+            jobs.append((ref, candidate, facts, context))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
+        for (ref, candidate, facts, _), reply in zip(jobs, replies):
+            try:
+                value = reply.result()
+            except MatchAnalysisAIError as exc:
+                raise ValueError(f"{ref} için NVIDIA gerekçe yazamadı. {exc}") from exc
+            try:
+                reason = checked_coupon_reason(value, candidate, facts)
+            except ValueError as exc:
+                raise ValueError(f"{ref}: {exc}") from exc
+            other_names = team_names.difference(candidate["match"].split(" – "))
+            if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I) for name in other_names):
+                raise ValueError(f"{ref} gerekçesinde başka bir maçtan takım var.")
+            pattern = reason_pattern(reason, candidate["match"])
+            if repeated_pattern(pattern, patterns):
+                raise ValueError(f"{ref} başka bir seçimin gerekçesini aynı kalıpla tekrarlıyor.")
+            patterns.append(pattern)
+            candidate["ai_reason"] = reason
     return [result["balanced"], result["mixed"]]
 
 
@@ -2314,51 +2350,42 @@ def generate_ai_coupon_variants(
                 continue
             offered = {ref for pair in valid_pairs for refs in pair.values() for ref in refs}
             task = (
-                "Türkçe futbol yorumcususun. valid_pairs içinden verilerin en iyi desteklediği "
-                "TEK satırı seç. Satırdaki balanced ve mixed gruplarını koru. "
-                "Her reason için kendi sözlerinle 10–18 kelimelik TEK doğal Türkçe cümle yaz. "
-                "Spor yazarı gibi sade yaz. Her maçta farklı anlatım kullan. "
-                "Takım adını ve o seçimin veriler alanından bir sayıyı aynen kullan. "
-                "Bu verinin pazarı neden desteklediğini açıkla. Takım golü ile toplam golü ayır. "
-                "İddaa oranı, başka sayı, İngilizce terim, kesinlik iddiası veya ek yorum yazma. "
-                "Sadece şu biçimde JSON döndür. "
+                "Maç verileri, İddaa oranları ve model olasılıklarını incele. valid_pairs "
+                "listesinden en iyi desteklenen TEK satırı seç. balanced ve mixed için tüm "
+                "aday kodlarını aynı sırayla yaz. Yalnızca selections alanını döndür."
             )
-            sample = {"candidate_id": "<aday>", "reason": "<tek kısa Türkçe cümle>"}
             choices = []
             for match in compact_matches:
-                options = [
-                    {
-                        "candidate_id": option["candidate_id"], "pazar": option["market"],
-                        "İddaa oranı": option["iddaa_odds"],
-                        "veriler": nvidia_match_facts(
-                            evidence[option["candidate_id"]], nim_allowed[option["candidate_id"]]["settlement"]
-                        ),
-                    }
-                    for option in match["available_ai_and_model_selections"]
-                    if option["candidate_id"] in offered
-                ]
+                options = []
+                for option in match["available_ai_and_model_selections"]:
+                    ref = option["candidate_id"]
+                    if ref not in offered:
+                        continue
+                    options.append({
+                        "candidate_id": ref, "pazar": option["market"], "İddaa oranı": option["iddaa_odds"],
+                        "olasılık": round(option["probability"], 5), "veriler": evidence[ref],
+                    })
                 if options:
-                    # Cached commentary has already informed the candidate pool. Keep
-                    # unverified prose and unrelated figures out of the writing step.
                     choices.append({"maç": match["match"], "seçenekler": options})
+            # Every permitted output spells out every pick. There is no pair ID
+            # that could be expanded locally to supply missing selections.
+            lines = [
+                "balanced=" + ",".join(pair["balanced"]) + "|mixed=" + ",".join(pair["mixed"])
+                for pair in valid_pairs
+            ]
             prompt = {
                 "requested_legs": requested_legs, "minimum_odds": minimum_odds,
-                "maçlar": choices, "valid_pairs": valid_pairs,
-                "yazım_kuralı": (
-                    "Her reason tek kısa Türkçe cümle, en çok 20 kelime. "
-                    "Gol seçiminde tek cümlede beklentinin eşiğin altında veya üzerinde "
-                    "kaldığını açıkla ve orada dur. Pazar adını cümleye kopyalama. "
-                    "Takım 1,5 alt için esas konu ikinci goldür, ilk gol ihtimali hakkında yorum yapma. "
-                    "Gelecek zaman kullanma. 'Pazar sınırı', 'olacak', 'bitecek' yazma. "
-                    "Karşılaştırma yoksa seçimin olasılığını yüzde işaretiyle kullan. "
-                    "Tüm istatistikleri sıralama. Tek dayanak yeterli."
-                ),
+                "maçlar": choices, "valid_pairs": lines,
+            }
+            selection_schema = {
+                "type": "object", "required": ["selections"],
+                "properties": {"selections": {"type": "string", "enum": lines}},
             }
         output_shape = {"coupons": [
             {"variant": variant, "picks": [sample] * requested_legs}
             for variant in ("balanced", "mixed")
         ]}
-        provider_instructions = ("" if nvidia else instructions) + task + json.dumps(output_shape, ensure_ascii=False)
+        provider_instructions = task if nvidia else instructions + task + json.dumps(output_shape, ensure_ascii=False)
         try:
             raw = generate_match_analysis(
                 prompt,
@@ -2369,7 +2396,8 @@ def generate_ai_coupon_variants(
                 max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
                 provider=str(provider_config.get("provider", "google")),
                 base_url=provider_config.get("base_url"),
-                strict_json_schema=bool(provider_config.get("strict_json_schema")),
+                strict_json_schema=nvidia or bool(provider_config.get("strict_json_schema")),
+                response_schema=selection_schema if nvidia else None,
                 reasoning_effort=provider_config.get("reasoning_effort"),
                 extra_body=provider_config.get("extra_body"),
                 request_timeout_seconds=int(
@@ -2379,8 +2407,14 @@ def generate_ai_coupon_variants(
             try:
                 payload = _parse_coupon_response(raw)
                 if nvidia:
+                    if not isinstance(payload, dict) or set(payload) != {"selections"} or payload["selections"] not in lines:
+                        raise ValueError("NVIDIA seçim kodlarını tek geçerli satır olarak göndermedi.")
+                    payload = {
+                        group: codes.split(",")
+                        for group, codes in (part.split("=") for part in payload["selections"].split("|"))
+                    }
                     return _complete_nvidia_coupons(
-                        payload, nim_allowed, requested_legs, selected_model, evidence, valid_pairs
+                        payload, nim_allowed, requested_legs, selected_model, evidence, valid_pairs, provider_config
                     )
             except ValueError as exc:
                 if not nvidia:

@@ -5,6 +5,8 @@ from typing import Any
 from config.settings import get_optional_setting
 
 NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+# The runs table records the selector. Prose is independently authored on NIM.
+NVIDIA_REASON_MODEL = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 NVIDIA_API_URL = "https://integrate.api.nvidia.com/v1"
 
 
