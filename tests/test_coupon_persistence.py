@@ -211,6 +211,7 @@ render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
     app.button[0].click().run()
     assert not app.exception and not app.error and app.success
     assert calls == ["GOOGLE_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY"]
+    assert any("ilk yanıtı doğrulandı" in caption.value for caption in app.caption)
     assert submissions[1]["ai_model"] == f"NVIDIA NIM: {NVIDIA_MODEL}"
     assert submissions[0]["request_id"] != submissions[1]["request_id"]
 

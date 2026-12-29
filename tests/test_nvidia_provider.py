@@ -99,20 +99,9 @@ def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
     monkeypatch.setattr(ai, "generate_match_analysis", incomplete)
     with pytest.raises(ai.MatchAnalysisAIError, match="Otomatik tamamlama yapılmadı"):
         ai.check_nvidia_coupons(nvidia_provider("test", coupons=True))
-    assert len(prompts) == 2
-    assert "correction" not in prompts[0] and prompts[1]["correction"]
-    assert prompts[0]["eligible_ids"]["balanced"] == ["C2", "C4", "C1", "C3"]
-    assert prompts[0]["required_picks_per_coupon"] == 2
-
-
-def test_nvidia_retry_uses_only_complete_second_response(monkeypatch):
-    replies = iter([_response(mixed=("C2",)), _response()])
-
-    def generate(context, **kwargs):
-        return json.dumps(next(replies))
-
-    monkeypatch.setattr(ai, "generate_match_analysis", generate)
-    assert ai.check_nvidia_coupons(nvidia_provider("test", coupons=True)) == 4
+    assert len(prompts) == 1
+    assert "correction" not in prompts[0] and prompts[0]["valid_pairs"]
+    assert prompts[0]["requested_legs"] == 2
 
 
 def _quality_context(probabilities):
@@ -126,7 +115,7 @@ def _quality_context(probabilities):
 
 
 @pytest.mark.parametrize("primary", ["", "google"])
-def test_nvidia_excludes_marginal_picks_even_on_retry_and_fallback(monkeypatch, primary):
+def test_nvidia_excludes_marginal_picks_on_first_response_and_fallback(monkeypatch, primary):
     context = _quality_context([0.503, 0.60, 0.74, 0.68, 0.66, 0.59999])
     prompts = []
 
@@ -135,17 +124,15 @@ def test_nvidia_excludes_marginal_picks_even_on_retry_and_fallback(monkeypatch, 
             raise ai.MatchAnalysisAIError("offline")
         prompts.append(prompt)
         assert [m["match_id"] for m in prompt["matches"]] == [2, 3, 4, 5]
-        assert prompt["eligible_ids"]["mixed"] == ["C3", "C4", "C5", "C2"]
-        assert "0.50" not in kwargs["instructions_override"]
-        # Invent a filtered ID in the first reply. It must never reach storage.
-        refs = ("C1", "C3") if len(prompts) == 1 else ("C5", "C3")
-        return json.dumps(_response(balanced=refs, mixed=("C2", "C4")))
+        assert "correction" not in prompt
+        assert {"balanced": ["C3", "C5"], "mixed": ["C2", "C4"]} in prompt["valid_pairs"]
+        return json.dumps(_response(balanced=("C5", "C3"), mixed=("C2", "C4")))
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
     result = ai.generate_ai_coupon_variants(
         context, api_key=primary, fallback_providers=[nvidia_provider("test", coupons=True)]
     )
-    assert len(prompts) == 2 and prompts[-1]["correction"]
+    assert len(prompts) == 1
     assert [p["probability"] for c in result for p in c["picks"]] == [0.66, 0.74, 0.60, 0.68]
 
 
@@ -163,24 +150,22 @@ def test_nvidia_never_lowers_floor_to_fill_missing_slot(monkeypatch):
     [0.60, 0.90, 0.74, 0.74],  # Higher mean, lower product.
     [0.61, 0.61, 0.61001, 0.61],  # Same rounded product on the cards.
 ])
-def test_nvidia_retries_inverted_pair_using_unrounded_product(monkeypatch, probabilities):
+def test_nvidia_excludes_inverted_pair_from_first_prompt(monkeypatch, probabilities):
     context = _quality_context(probabilities)
     prompts = []
 
     def generate(prompt, **kwargs):
         prompts.append(prompt)
-        assert set(prompt["eligible_ids"]["balanced"]) == {"C1", "C2", "C3", "C4"}
-        if len(prompts) == 1:
-            return json.dumps(_response(("C1", "C2"), ("C3", "C4")))
-        assert "birleşik olasılığı" in prompt["correction"]
-        assert "C1, C2" in prompt["correction"] and "C3, C4" in prompt["correction"]
+        assert "correction" not in prompt
+        assert {"balanced": ["C1", "C2"], "mixed": ["C3", "C4"]} not in prompt["valid_pairs"]
+        assert {"balanced": ["C3", "C4"], "mixed": ["C1", "C2"]} in prompt["valid_pairs"]
         return json.dumps(_response(("C3", "C4"), ("C1", "C2")))
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
     result = ai.generate_ai_coupon_variants(
         context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
     )
-    assert len(prompts) == 2
+    assert len(prompts) == 1
     assert [[p["match_id"] for p in c["picks"]] for c in result] == [[3, 4], [1, 2]]
     assert all(p["ai_reason"] == "Doğrulanmış model verisi" for c in result for p in c["picks"])
 
@@ -202,7 +187,7 @@ def test_equal_probability_and_only_low_profile_markets_are_allowed(monkeypatch)
     assert [p["match_id"] for p in mixed["picks"]] == [1, 3]
 
 
-def test_nvidia_retry_corrects_odds_without_inverting_probability(monkeypatch):
+def test_nvidia_first_prompt_checks_odds_without_inverting_probability(monkeypatch):
     # Reproduce coupons 81/82. Swapping entire groups would invert probability.
     context = _quality_context([0.6803, 0.6643, 0.6364, 0.615])
     for match, price in zip(context["matches"], [1.57, 1.65, 1.49, 1.51]):
@@ -211,9 +196,8 @@ def test_nvidia_retry_corrects_odds_without_inverting_probability(monkeypatch):
 
     def generate(prompt, **kwargs):
         prompts.append(prompt)
-        if len(prompts) == 1:
-            return json.dumps(_response(("C1", "C2"), ("C3", "C4")))
-        assert "2.5905" in prompt["correction"] and "2.2499" in prompt["correction"]
+        assert "correction" not in prompt
+        assert "değerlerini çarp" not in kwargs["instructions_override"]
         assert {"balanced": ["C1", "C3"], "mixed": ["C2", "C4"]} in prompt["valid_pairs"]
         assert {"balanced": ["C1", "C2"], "mixed": ["C3", "C4"]} not in prompt["valid_pairs"]
         return json.dumps(_response(("C1", "C3"), ("C2", "C4")))
@@ -222,7 +206,7 @@ def test_nvidia_retry_corrects_odds_without_inverting_probability(monkeypatch):
     result = ai.generate_ai_coupon_variants(
         context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
     )
-    assert len(prompts) == 2
+    assert len(prompts) == 1
     assert [[p["match_id"] for p in c["picks"]] for c in result] == [[1, 3], [2, 4]]
     assert all(p["ai_reason"] == "Doğrulanmış model verisi" for c in result for p in c["picks"])
 
@@ -239,7 +223,7 @@ def test_nvidia_rejects_excessive_odds_even_if_display_totals_round_equal(monkey
         )
 
 
-def test_retry_choices_do_not_fill_missing_model_picks(monkeypatch):
+def test_first_prompt_choices_do_not_fill_missing_model_picks(monkeypatch):
     prompts = []
 
     def incomplete(prompt, **kwargs):
@@ -252,5 +236,29 @@ def test_retry_choices_do_not_fill_missing_model_picks(monkeypatch):
             _quality_context([0.71, 0.61, 0.70, 0.68, 0.74]), api_key="",
             fallback_providers=[nvidia_provider("test", coupons=True)],
         )
-    assert "valid_pairs" not in prompts[0] and len(prompts[1]["valid_pairs"]) > 1
-    assert ai._nvidia_retry_options({str(i): {} for i in range(100)}, 10) == []
+    assert len(prompts) == 1 and len(prompts[0]["valid_pairs"]) > 1
+
+
+@pytest.mark.parametrize("legs,fixtures", [(2, 50), (10, 10), (10, 13), (10, 40)])
+def test_large_pool_keeps_reproducible_first_prompt_options(legs, fixtures):
+    allowed = {
+        f"C{i}": {"match_id": i // 2, "probability": 0.65, "market": str(i), "iddaa_odds": 1.57}
+        for i in range(2 * fixtures)
+    }
+    pairs = ai._nvidia_pairs(allowed, legs)
+    assert pairs and pairs == ai._nvidia_pairs(allowed, legs)
+    for pair in pairs:
+        assert len(set(pair["balanced"] + pair["mixed"])) == 2 * legs
+        for refs in pair.values():
+            assert len({allowed[k]["match_id"] for k in refs}) == legs
+
+
+def test_no_compatible_pair_does_not_send_a_request(monkeypatch):
+    context = _quality_context([0.75, 0.69, 0.64, 0.61])
+    for match in context["matches"]:
+        match["markets"][0]["iddaa_odds"] = 3 * match["markets"][0]["probability"]
+    monkeypatch.setattr(ai, "generate_match_analysis", lambda *a, **kw: pytest.fail("No valid options"))
+    with pytest.raises(ai.MatchAnalysisAIError, match="çifti bulunamadı"):
+        ai.generate_ai_coupon_variants(
+            context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
+        )

@@ -1761,8 +1761,9 @@ def render_auto_coupon(
     )
     if nvidia_only:
         st.caption(
-            f"NVIDIA her iki kuponda da en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı "
-            "ve doğrulanmış gerekçe arar. Yeterli seçim yoksa kupon otomatik tamamlanmaz."
+            f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
+            "doğrulanmış gerekçe arar. Uygun kupon çiftleri ilk istekte sunulur. "
+            "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )
     try:
         saved_coupons = load_ai_coupon_runs(selected_day)
@@ -1976,7 +1977,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 10,
+                "market_diversity_version": 11,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2082,12 +2083,17 @@ def render_auto_coupon(
                 st.session_state.pop("ai_coupon_pending_request", None)
                 st.session_state.pop("ai_coupon_generated_request", None)
                 st.session_state["ai_coupon_saved_day"] = selected_day
+                st.session_state["ai_coupon_saved_nvidia"] = str(
+                    variants[0].get("ai_model", "")
+                ).startswith("NVIDIA NIM:")
                 st.rerun()
             except Exception as exc:
                 st.error(f"AI kuponu oluşturulamadı veya kaydedilemedi: {exc}")
 
     if st.session_state.pop("ai_coupon_saved_day", None) == selected_day:
         st.success("Dengeli ve Karma kuponlar kaydedildi.")
+        if st.session_state.pop("ai_coupon_saved_nvidia", False):
+            st.caption("NVIDIA’nın ilk yanıtı doğrulandı. Düzeltme isteği gönderilmedi.")
     if can_generate_as_user and nvidia["api_key"]:
         with st.expander("Yedek sağlayıcı kontrolü"):
             st.caption("NVIDIA iki örnek maçla sınanır. Kupon kaydedilmez.")
