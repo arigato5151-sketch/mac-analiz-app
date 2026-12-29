@@ -135,9 +135,10 @@ _FIGURE = re.compile(r"%?\d+(?:[.,]\d+)?(?:[-–/]\d+)?%?")
 
 def _figures(text: str) -> set[str]:
     """Treat decimal commas and points alike. Keep scores and percentages distinct."""
+    text = re.sub(r"\byüzde\s+(?=\d)", "%", text, flags=re.I)
     # "son 5 maçın 4'ünde" is the same statistic as 4/5.
     text = re.sub(
-        r"\b(?:son\s+)?(\d+)\s+maç(?:ın|ta|tan|ından)\s+(\d+)\b",
+        r"\b(?:son\s+)?(\d+)\s+maç(?:ın|ta|tan|ında|ının|ından)\s+(\d+)(?=[’'‘]|\s+(?:tanes|kez))",
         r"\2/\1", text, flags=re.I,
     )
     values = set()
@@ -147,6 +148,19 @@ def _figures(text: str) -> set[str]:
             number = number.rstrip("0").rstrip(".")
         values.add(("%" if "%" in token else "") + number)
     return values
+
+
+def nvidia_match_facts(facts: dict[str, str]) -> dict[str, str]:
+    """Express recent form as a measured frequency, distinct from a forecast."""
+    result = {}
+    for label, value in facts.items():
+        if label.startswith("Son maçlarda ") and re.fullmatch(r"[0-5]/[3-5]", value):
+            hits, size = map(int, value.split("/"))
+            count = {3: "üç", 4: "dört", 5: "beş"}[size]
+            label = f"Son {count} maçta gerçekleşme sıklığı — " + label.removeprefix("Son maçlarda ")
+            value = "%" + _number(100 * hits / size).removesuffix(",0")
+        result[label] = value
+    return result
 
 
 def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str, str]) -> str:
@@ -170,7 +184,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     # market lines and a contrary score are not evidence in favour of a pick.
     support = set()
     allowed = _figures(market + " " + candidate.get("match", ""))
-    for label, fact in facts.items():
+    for label, fact in (facts | nvidia_match_facts(facts)).items():
         numbers = _figures(fact)
         allowed.update(numbers)
         if "bozan" not in label:
@@ -180,8 +194,11 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
         allowed.add(str(threshold))
     cited = _figures(reason)
-    if not (support & cited) or not cited <= allowed:
-        raise ValueError("Gerekçedeki sayılar seçimin doğrulanmış maç verileriyle uyuşmuyor.")
+    if missing := cited - allowed:
+        bad = ", ".join(sorted(missing))[:50]
+        raise ValueError(f"Gerekçedeki şu değerler maç verisinde doğrulanamadı: {bad}.")
+    if not support & cited:
+        raise ValueError("Gerekçede seçimi destekleyen doğrulanmış bir sayısal veri yok.")
     if rule.get("kind") in ("total_goals", "team_goals"):
         opposite = "üst" if rule["outcome"] == "alt" else "alt"
         if re.search(rf"\b{opposite}(?:ü|ı|ünde|ında|üne|ına)?\b", text):

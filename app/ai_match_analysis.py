@@ -19,7 +19,7 @@ import pandas as pd
 import requests
 
 from app.commentary_language import turkish_commentary, turkish_input_labels
-from app.coupon_evidence import checked_coupon_reason
+from app.coupon_evidence import checked_coupon_reason, nvidia_match_facts
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL
@@ -2333,7 +2333,7 @@ def generate_ai_coupon_variants(
                 options = [
                     {
                         "candidate_id": option["candidate_id"], "pazar": option["market"],
-                        "İddaa oranı": option["iddaa_odds"], "veriler": evidence[option["candidate_id"]],
+                        "İddaa oranı": option["iddaa_odds"], "veriler": nvidia_match_facts(evidence[option["candidate_id"]]),
                     }
                     for option in match["available_ai_and_model_selections"]
                     if option["candidate_id"] in offered
@@ -2347,7 +2347,8 @@ def generate_ai_coupon_variants(
                 "maçlar": choices, "valid_pairs": valid_pairs,
                 "yazım_kuralı": (
                     "Her reason için kendi cümleni yalnızca Türkçe yaz. Takım adlarını koru. "
-                    "Beklenen golü seçilen gol sınırıyla karşılaştır. Diğer pazarlarda ilgili "
+                    "Gol pazarında yalnız beklenen gol sayısını ve seçilen gol sınırını karşılaştır. "
+                    "Son maçların eğilimini rakam vermeden yorumlayabilirsin. Diğer pazarlarda ilgili "
                     "olasılığın neden seçimi desteklediğini açıkla. Sayıları aynen aktar. "
                     "Türkçe futbol terimleri kullan (gol beklentisi, alt, üst, beraberlik). "
                     "Yanıtı vermeden önce her gerekçenin Türkçe ve seçime uygun olduğunu denetle."
