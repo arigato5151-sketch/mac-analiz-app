@@ -191,7 +191,7 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
             side += 2
         return [
             'Modelde ev sahibi galibiyetinin %50,0 olması çifte şansı destekliyor.',
-            'Ev sahibinin %50,0 galibiyet şansı beraberlik korumasıyla destekleniyor.',
+            'Takım 2 lehine 2-1 senaryosu ev sahibinin yenilmezliğiyle uyumlu.',
             'Modeldeki 2-1 skor senaryosu toplam golün 2,5 üstünde kalmasını destekliyor.',
             'Ev sahibinin 2-1 galip gelmesi durumunda en az 3 gol şartı karşılanır.',
         ][side]
