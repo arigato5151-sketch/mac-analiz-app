@@ -1762,7 +1762,7 @@ def render_auto_coupon(
     if nvidia_only:
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
-            "doğrulanmış maç verisi arar. NVIDIA her gerekçeyi kısa bir Türkçe cümleyle yazar. Sayılar maç istatistikleriyle karşılaştırılır. "
+            "doğrulanmış maç verisi arar. NVIDIA her gerekçeyi kısa bir Türkçe cümleyle yazar. Sayılar ve gol yönü kontrol edilir. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )
     try:

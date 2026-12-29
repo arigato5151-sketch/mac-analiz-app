@@ -150,12 +150,24 @@ def _figures(text: str) -> set[str]:
     return values
 
 
-def nvidia_match_facts(facts: dict[str, str]) -> dict[str, str]:
+def nvidia_match_facts(facts: dict[str, str], rule: dict[str, Any] | None = None) -> dict[str, str]:
     """Limit the writing prompt to statistics relevant to the selected market."""
     # A goals pick needs only its own expectation and the outcome probability.
     # Keep unrelated scores and form percentages out of a short explanation.
     if any(label.endswith("beklenen gol") for label in facts):
-        return {k: v for k, v in facts.items() if k.endswith("beklenen gol") or k == "seçimin gerçekleşme olasılığı"}
+        result = {k: v for k, v in facts.items() if k.endswith("beklenen gol") or k == "seçimin gerçekleşme olasılığı"}
+        if rule and rule.get("kind") in ("team_goals", "total_goals"):
+            expected = next(v for k, v in result.items() if k.endswith("beklenen gol"))
+            value = float(expected.replace(",", "."))
+            line = rule["line"]
+            aligned = value < line if rule["outcome"] == "alt" else value > line
+            if aligned:
+                sign = "<" if value < line else ">"
+                result["gol beklentisi ve pazar sınırı"] = f"{expected} {sign} {_number(line)}"
+            else:
+                # A distribution can favour an outcome even if its mean does not.
+                result = {k: v for k, v in result.items() if not k.endswith("beklenen gol")}
+        return result
     return _form_frequencies(facts)
 
 
@@ -208,9 +220,25 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if not support & cited:
         raise ValueError("Gerekçede seçimi destekleyen doğrulanmış bir sayısal veri yok.")
     if rule.get("kind") in ("total_goals", "team_goals"):
-        opposite = "üst" if rule["outcome"] == "alt" else "alt"
-        if re.search(rf"\b{opposite}(?:ü|ı|ünde|ında|üne|ına)?\b", text):
+        under = rule["outcome"] == "alt"
+        if rule["kind"] == "team_goals" and under and rule.get("line") == 1.5 and re.search(
+            r"\bgol(?: atma)? (?:ihtimali|olasılığı|şansı) (?:çok )?(?:az|düşük|zayıf)", text
+        ) and not re.search(r"\b(?:ikinci|iki|2) gol", text):
+            raise ValueError("Takım 1,5 alt için ilk golün olasılığı çıkarılamaz.")
+        below = r"\b(?:alt(?:ı\w*|ta|tan)?|aşağı\w*|düşük\w*|az|aşmıyor|aşmadı\w*|geçmiyor)\b|<"
+        above = r"\b(?:üst(?:ü\w*|te|ten)?|üzeri\w*|yüksek\w*|fazla|aştı\w*|aşar|aşıyor|geçti\w*|geçiyor)\b|>"
+        opposite = above if under else below
+        # "en fazla 3" supports under 3.5; "en az 3" supports over 2.5.
+        comparison = text.replace("en fazla ", "alt ").replace("en az ", "üst ")
+        if re.search(opposite, comparison):
             raise ValueError("Gerekçenin gol yönü seçimle çelişiyor.")
+        if "line" in rule and any(k.endswith("beklenen gol") for k in facts):
+            expected = next(v for k, v in facts.items() if k.endswith("beklenen gol"))
+            if _figures(expected) & cited:
+                value = float(expected.replace(",", "."))
+                aligned = value < rule["line"] if under else value > rule["line"]
+                if not aligned or not re.search(below if under else above, comparison):
+                    raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
     if rule.get("kind") == "btts":
         opposite = "yok" if rule["outcome"] == "yes" else "var"
         if re.search(rf"\b(?:kg|karşılıklı gol)\W+{opposite}\b", text):
