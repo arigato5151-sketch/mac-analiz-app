@@ -125,3 +125,36 @@ def test_st_johnstone_goal_pick_keeps_writing_inputs_focused():
     extra = {"Son maçlarda Hearts maçlarında toplam en az 3 gol oldu": "4/5",
              "seçimi destekleyen en olası skor": "1-2"}
     assert nvidia_match_facts(data | extra) == data
+
+
+@pytest.mark.parametrize("claim", [
+    "3.5'in üzeri bitecek ve maçın beklenen gol değeri 2.98, pazar çizgisini aştı.",
+    "2,98 gol beklentisi 3,5 sınırından daha yüksek.",
+    "2,98 gol beklentisi 3,5 sınırını aşıyor ve alt düşünülebilir.",
+    "2,98 gol beklentisi 3,5 çizgisini destekliyor.",
+])
+def test_coventry_rejects_wrong_or_unspecified_direction(claim):
+    facts = {"Maç toplamı beklenen gol": "2,98"}
+    rule = {"kind": "total_goals", "outcome": "alt", "line": 3.5}
+    assert nvidia_match_facts(facts, rule)["gol beklentisi ve pazar sınırı"] == "2,98 < 3,5"
+    candidate = {"market": "3,5 gol alt", "settlement": rule}
+    with pytest.raises(ValueError):
+        checked_coupon_reason("Coventry ile Brentford maçında " + claim, candidate, facts)
+    valid = "Coventry ile Brentford maçında 2,98 gol beklentisi 3,5 sınırının altında kalıyor."
+    assert checked_coupon_reason(valid, candidate, facts) == valid
+
+
+def test_discordant_mean_cannot_be_used_to_justify_an_under():
+    facts = {"Maç toplamı beklenen gol": "3,58", "seçimin gerçekleşme olasılığı": "%61,2"}
+    rule = {"kind": "total_goals", "outcome": "alt", "line": 3.5}
+    assert nvidia_match_facts(facts, rule) == {"seçimin gerçekleşme olasılığı": "%61,2"}
+
+
+def test_motherwell_under_does_not_imply_unlikely_to_score():
+    rule = {"kind": "team_goals", "outcome": "alt", "line": 1.5}
+    candidate = {"market": "Motherwell 1,5 gol alt", "settlement": rule}
+    facts = {"Motherwell beklenen gol": "1,20"}
+    with pytest.raises(ValueError, match="ilk gol"):
+        checked_coupon_reason("Motherwell 1,20 ile 1,5 altında, gol olasılığı düşük.", candidate, facts)
+    valid = "Motherwell için 1,20 gol beklentisi 1,5 eşiğinin altında ve ikinci gol ihtimali düşük."
+    assert checked_coupon_reason(valid, candidate, facts) == valid

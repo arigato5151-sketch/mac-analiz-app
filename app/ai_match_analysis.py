@@ -2316,7 +2316,8 @@ def generate_ai_coupon_variants(
             task = (
                 "Türkçe futbol yorumcususun. valid_pairs içinden verilerin en iyi desteklediği "
                 "TEK satırı seç. Satırdaki balanced ve mixed gruplarını koru. "
-                "Her reason için kendi sözlerinle 12–20 kelimelik TEK Türkçe cümle yaz. "
+                "Her reason için kendi sözlerinle 10–18 kelimelik TEK doğal Türkçe cümle yaz. "
+                "Spor yazarı gibi sade yaz. Her maçta farklı anlatım kullan. "
                 "Takım adını ve o seçimin veriler alanından bir sayıyı aynen kullan. "
                 "Bu verinin pazarı neden desteklediğini açıkla. Takım golü ile toplam golü ayır. "
                 "İddaa oranı, başka sayı, İngilizce terim, kesinlik iddiası veya ek yorum yazma. "
@@ -2329,7 +2330,9 @@ def generate_ai_coupon_variants(
                     {
                         "candidate_id": option["candidate_id"], "pazar": option["market"],
                         "İddaa oranı": option["iddaa_odds"],
-                        "veriler": nvidia_match_facts(evidence[option["candidate_id"]]),
+                        "veriler": nvidia_match_facts(
+                            evidence[option["candidate_id"]], nim_allowed[option["candidate_id"]]["settlement"]
+                        ),
                     }
                     for option in match["available_ai_and_model_selections"]
                     if option["candidate_id"] in offered
@@ -2343,8 +2346,11 @@ def generate_ai_coupon_variants(
                 "maçlar": choices, "valid_pairs": valid_pairs,
                 "yazım_kuralı": (
                     "Her reason tek kısa Türkçe cümle, en çok 20 kelime. "
-                    "Gol pazarında beklenen golü pazar çizgisiyle karşılaştır. "
-                    "Diğer pazarlarda olasılığı yüzde işaretiyle kullan. "
+                    "Gol seçiminde tek cümlede beklentinin eşiğin altında veya üzerinde "
+                    "kaldığını açıkla ve orada dur. Pazar adını cümleye kopyalama. "
+                    "Takım 1,5 alt için esas konu ikinci goldür, ilk gol ihtimali hakkında yorum yapma. "
+                    "Gelecek zaman kullanma. 'Pazar sınırı', 'olacak', 'bitecek' yazma. "
+                    "Karşılaştırma yoksa seçimin olasılığını yüzde işaretiyle kullan. "
                     "Tüm istatistikleri sıralama. Tek dayanak yeterli."
                 ),
             }
