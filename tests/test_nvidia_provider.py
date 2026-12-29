@@ -27,12 +27,7 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
         assert body["model"] == NVIDIA_MODEL
         assert body["response_format"] == {"type": "json_object"}
         assert body["chat_template_kwargs"] == {"enable_thinking": False}
-        coupons = [
-            {"variant": variant, "picks": [
-                {"candidate_id": ref, "evidence_id": ref + "M"} for ref in refs
-            ]}
-            for variant, refs in (("balanced", ["C2", "C4"]), ("mixed", ["C1", "C3"]))
-        ]
+        coupons = _response()["coupons"]
         message = {"content": json.dumps({"coupons": coupons})}
         payload = {"choices": [{"message": message, "finish_reason": "stop"}]}
         return type("Success", (), {"status_code": 200, "ok": True, "json": lambda self: payload})()
@@ -66,10 +61,15 @@ def test_nvidia_error_hides_account_details(monkeypatch):
     assert "private-id" not in str(error.value)
 
 
+def _reason(ref):
+    team = {"C1": "Swansea", "C2": "Cardiff", "C3": "Norwich", "C4": "Stoke", "C5": "Brentford"}.get(ref, "Bilinmeyen")
+    return f"{team} için 1,10 gol beklentisi takımın gol atma ihtimalini destekliyor."
+
+
 def _response(balanced=("C2", "C4"), mixed=("C1", "C3")):
     return {"coupons": [
         {"variant": variant, "picks": [
-            {"candidate_id": ref, "evidence_id": ref + "M"} for ref in refs
+            {"candidate_id": ref, "reason": _reason(ref)} for ref in refs
         ]}
         for variant, refs in (("balanced", balanced), ("mixed", mixed))
     ]}
@@ -79,15 +79,15 @@ def _response(balanced=("C2", "C4"), mixed=("C1", "C3")):
     "invalid-json",
     '{"coupons":[]}',
     json.dumps(_response(balanced=("C1",))),
-    json.dumps(_response()).replace('"evidence_id": "C1M"', '"reason": "BTTS"'),
-    json.dumps(_response()).replace("C1M", "C1F"),
+    json.dumps(_response()).replace('"reason"', '"evidence_id"'),
+    json.dumps(_response(), ensure_ascii=False).replace(_reason("C1"), "İngilizce: The match is likely to be won."),
     json.dumps(_response(mixed=("C2", "C3", "C4"))),
     json.dumps(_response(balanced=("C1", "C3"), mixed=("C2", "C4"))),  # Inverted pair.
     json.dumps(_response(balanced=("C2", "C1"))),  # Same fixture within balanced.
     json.dumps(_response(mixed=("C1", "C4"))),  # Repeated across coupons.
     json.dumps(_response(mixed=("C1", "C999"))),
-    json.dumps(_response(), ensure_ascii=False).replace("C2M", " "),
-    json.dumps(_response(), ensure_ascii=False).replace("C1M", "C3M"),
+    json.dumps(_response(), ensure_ascii=False).replace(_reason("C2"), " "),
+    json.dumps(_response(), ensure_ascii=False).replace(_reason("C1"), _reason("C3")),
 ])
 def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
     prompts = []
@@ -109,7 +109,7 @@ def _quality_context(probabilities):
         {"match_id": i, "markets": [{
             "candidate_id": str(i), "market": "Wrexham 1,5 gol alt" if i == 1 else "1X",
             "probability": p, "iddaa_odds": 1.65, "profiles": ["medium", "low"],
-            "evidence": {"M": "Doğrulanmış model verisi"},
+            "evidence": {"ev sahibinin beklenen golü": "1,10"},
         }]} for i, p in enumerate(probabilities, 1)
     ]}
 
@@ -125,6 +125,11 @@ def test_nvidia_excludes_marginal_picks_on_first_response_and_fallback(monkeypat
         prompts.append(prompt)
         assert [m["match_id"] for m in prompt["matches"]] == [2, 3, 4, 5]
         assert "correction" not in prompt
+        for match in prompt["matches"]:
+            for opt in match["available_ai_and_model_selections"]:
+                assert opt["veriler"] == {"ev sahibinin beklenen golü": "1,10"}
+                assert "evidence" not in opt and "reason" not in opt
+        assert "evidence_id" not in kwargs["instructions_override"]
         assert {"balanced": ["C3", "C5"], "mixed": ["C2", "C4"]} in prompt["valid_pairs"]
         return json.dumps(_response(balanced=("C5", "C3"), mixed=("C2", "C4")))
 
@@ -167,7 +172,7 @@ def test_nvidia_excludes_inverted_pair_from_first_prompt(monkeypatch, probabilit
     )
     assert len(prompts) == 1
     assert [[p["match_id"] for p in c["picks"]] for c in result] == [[3, 4], [1, 2]]
-    assert all(p["ai_reason"] == "Doğrulanmış model verisi" for c in result for p in c["picks"])
+    assert all(p["ai_reason"] == _reason(f"C{p['match_id']}") for c in result for p in c["picks"])
 
 
 def test_equal_probability_and_only_low_profile_markets_are_allowed(monkeypatch):
@@ -208,7 +213,7 @@ def test_nvidia_first_prompt_checks_odds_without_inverting_probability(monkeypat
     )
     assert len(prompts) == 1
     assert [[p["match_id"] for p in c["picks"]] for c in result] == [[1, 3], [2, 4]]
-    assert all(p["ai_reason"] == "Doğrulanmış model verisi" for c in result for p in c["picks"])
+    assert all(p["ai_reason"] == _reason(f"C{p['match_id']}") for c in result for p in c["picks"])
 
 
 def test_nvidia_rejects_excessive_odds_even_if_display_totals_round_equal(monkeypatch):

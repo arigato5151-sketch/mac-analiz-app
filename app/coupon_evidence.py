@@ -1,9 +1,11 @@
-"""Ground NVIDIA's explanation choices in the same rules used to settle coupons."""
+"""Ground NVIDIA's own explanations in the rules used to settle coupons."""
 
 from datetime import datetime, timezone
 import math
+import re
 from typing import Any
 
+from app.commentary_language import turkish_commentary
 from app.coupon_results import settle_coupon_selection
 
 
@@ -56,7 +58,7 @@ def _recent_scores(history: list, team_id: int, kickoff: datetime) -> list[tuple
 def coupon_evidence(
     fixture: dict[str, Any], analysis: dict[str, Any], candidate: dict[str, Any],
 ) -> dict[str, str]:
-    """Offer only evidence tied to this candidate. NVIDIA must select the basis."""
+    """Return measured inputs for the writer, never a ready-to-store explanation."""
     rule = candidate["settlement"]
     forecast = analysis["forecast"]
     home, away = fixture["home_name"], fixture["away_name"]
@@ -76,9 +78,8 @@ def coupon_evidence(
     ):
         return {}
     win, lose = max(support), max(risk)
-    contrary = f"Seçimi bozan en olası skor {lose[1]}-{lose[2]} (%{_number(100 * lose[0])})."
+    facts: dict[str, str] = {}
     kind = rule["kind"]
-    model = ""
     if kind in ("team_goals", "total_goals"):
         side = rule.get("side")
         expected = [forecast.get("expected_home"), forecast.get("expected_away")]
@@ -86,37 +87,25 @@ def coupon_evidence(
             idx = 0 if side == "home" else 1
             expected = [expected[idx]]
         if all(isinstance(x, (float, int)) and math.isfinite(x) and x >= 0 for x in expected):
-            subject = names[idx] if side else "Maç"
-            model = f"{subject} için gol beklentisi {_number(sum(expected), 2)}. "
-        limit = int(rule["line"])
-        low = "0" if not limit else f"0–{limit}"
-        low_mass = sum(p for p, _, _ in (support if rule["outcome"] == "alt" else risk))
-        model += (
-            f"Modelde {low} gol olasılığı %{_number(100 * low_mass)}, "
-            f"{limit + 1} veya daha fazla gol olasılığı %{_number(100 * (1 - low_mass))}. "
-        )
+            subject = names[idx] if side else "Maç toplamı"
+            facts[f"{subject} beklenen gol"] = _number(sum(expected), 2)
     elif kind == "btts":
         matrix = forecast["score_matrix"]
-        home_blank = sum(matrix[0])
-        away_blank = sum(line[0] for line in matrix if line)
-        model = (
-            f"Modelde gol atma olasılığı {home} için %{_number(100 * (1 - home_blank))}, "
-            f"{away} için %{_number(100 * (1 - away_blank))}. "
-        )
+        for name, blank in zip(names, (sum(matrix[0]), sum(line[0] for line in matrix))):
+            facts[f"{name} gol atma olasılığı"] = f"%{_number(100 * (1 - blank))}"
     elif kind == "result":
-        means = [sum(row[i] * row[0] for row in support + risk) for i in (1, 2)]
-        model = f"Modelin gol beklentisi {home} için {_number(means[0], 2)}, {away} için {_number(means[1], 2)}. "
+        for idx, name in enumerate(names, 1):
+            mean = sum(row[idx] * row[0] for row in support + risk)
+            facts[f"{name} beklenen gol"] = _number(mean, 2)
     elif kind == "double_chance":
         labels = (f"{home} galibiyeti", "beraberlik", f"{away} galibiyeti")
-        parts = []
         for code, label in zip("1X2", labels):
             if code in rule["outcome"]:
                 mass = sum(p for p, h, a in support if ("1" if h > a else "X" if h == a else "2") == code)
-                parts.append(f"{label} %{_number(100 * mass)}")
-        model = "Modelde " + ", ".join(parts) + ". "
-    if kind not in ("team_goals", "total_goals"):
-        model += f"Seçimi destekleyen en olası skor {win[1]}-{win[2]} (%{_number(100 * win[0])})."
-    options = {"M": f"{candidate['market']} — {model.rstrip()} {contrary}"}
+                facts[label] = f"%{_number(100 * mass)}"
+    facts["seçimin gerçekleşme olasılığı"] = f"%{_number(100 * sum(p for p, _, _ in support))}"
+    facts["seçimi destekleyen en olası skor"] = f"{win[1]}-{win[2]}"
+    facts["seçimi bozan en olası skor"] = f"{lose[1]}-{lose[2]}"
     phrases = _form_phrases(rule)
     if phrases and analysis.get("history"):
         details = []
@@ -131,15 +120,72 @@ def coupon_evidence(
                     candidate, {"status": "finished", "home_score": h, "away_score": a}
                 ) == "won"
             if kind in ("btts", "total_goals"):
-                text = f"{names[idx]} için son {len(scores)} maçın {hits} tanesinde {phrases[idx]}."
+                label = f"{names[idx]} maçlarında {phrases[idx]}"
             else:
-                text = f"{names[idx]} son {len(scores)} maçta {hits} kez {phrases[idx]}."
-            details.append((hits, len(scores), text))
+                label = f"{names[idx]} {phrases[idx]}"
+            details.append((hits, len(scores), label))
         if details and sum(h for h, _, _ in details) * 2 > sum(n for _, n, _ in details):
-            details.sort(key=lambda item: item[0] / item[1], reverse=True)
-            form = " ".join(
-                ("Ancak " if hits * 2 < size else "") + text
-                for hits, size, text in details
-            )
-            options["F"] = f"{candidate['market']} — {form} {contrary}"
-    return {key: value for key, value in options.items() if len(value) <= 300}
+            for hits, size, label in details:
+                facts[f"Son maçlarda {label}"] = f"{hits}/{size}"
+    return facts
+
+
+_FIGURE = re.compile(r"%?\d+(?:[.,]\d+)?(?:[-–/]\d+)?%?")
+
+
+def _figures(text: str) -> set[str]:
+    """Treat decimal commas and points alike. Keep scores and percentages distinct."""
+    # "son 5 maçın 4'ünde" is the same statistic as 4/5.
+    text = re.sub(
+        r"\b(?:son\s+)?(\d+)\s+maç(?:ın|ta|tan|ından)\s+(\d+)\b",
+        r"\2/\1", text, flags=re.I,
+    )
+    values = set()
+    for token in _FIGURE.findall(text.replace("% ", "%")):
+        number = token.strip("%").replace(",", ".").replace("–", "-")
+        if "." in number:
+            number = number.rstrip("0").rstrip(".")
+        values.add(("%" if "%" in token else "") + number)
+    return values
+
+
+def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str, str]) -> str:
+    """Validate the supplied prose without rewriting it or inventing missing text."""
+    reason = value.strip() if isinstance(value, str) else ""
+    market = candidate["market"]
+    if not 35 <= len(reason) <= 300 or not turkish_commentary(
+        reason, {"medium": [{"reason": reason, "market": market}]}
+    ):
+        raise ValueError("Her seçim için 35–300 karakterlik Türkçe gerekçe gerekli.")
+    text = reason.lower().replace("i̇", "i")
+    if (
+        reason == candidate.get("reason")
+        or "otomatik tamam" in text
+        or re.search(r"\b(?:garanti|kesin kazan|banko|risksiz|evidence_id|candidate_id)", text)
+    ):
+        raise ValueError("Özgün ve kesinlik iddiası taşımayan bir gerekçe gerekli.")
+    # Only numbers belonging to this candidate may appear. Odds, team numbers,
+    # market lines and a contrary score are not evidence in favour of a pick.
+    support = set()
+    allowed = _figures(market + " " + candidate.get("match", ""))
+    for label, fact in facts.items():
+        numbers = _figures(fact)
+        allowed.update(numbers)
+        if "bozan" not in label:
+            support.update(numbers)
+    rule = candidate.get("settlement") or {}
+    if rule.get("kind") in ("total_goals", "team_goals") and "line" in rule:
+        threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
+        allowed.add(str(threshold))
+    cited = _figures(reason)
+    if not (support & cited) or not cited <= allowed:
+        raise ValueError("Gerekçedeki sayılar seçimin doğrulanmış maç verileriyle uyuşmuyor.")
+    if rule.get("kind") in ("total_goals", "team_goals"):
+        opposite = "üst" if rule["outcome"] == "alt" else "alt"
+        if re.search(rf"\b{opposite}(?:ü|ı|ünde|ında|üne|ına)?\b", text):
+            raise ValueError("Gerekçenin gol yönü seçimle çelişiyor.")
+    if rule.get("kind") == "btts":
+        opposite = "yok" if rule["outcome"] == "yes" else "var"
+        if re.search(rf"\b(?:kg|karşılıklı gol)\W+{opposite}\b", text):
+            raise ValueError("Gerekçenin karşılıklı gol yönü seçimle çelişiyor.")
+    return reason

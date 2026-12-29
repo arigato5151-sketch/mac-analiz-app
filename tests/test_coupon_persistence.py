@@ -181,8 +181,8 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
             raise ai_match_analysis.MatchAnalysisAIError("NVIDIA offline")
         if kwargs["api_key"] == "NVIDIA_API_KEY":
             return """{"coupons":[
-                {"variant":"balanced","picks":[{"candidate_id":"C1","evidence_id":"C1M"},{"candidate_id":"C3","evidence_id":"C3M"}]},
-                {"variant":"mixed","picks":[{"candidate_id":"C2","evidence_id":"C2M"},{"candidate_id":"C4","evidence_id":"C4M"}]}
+                {"variant":"balanced","picks":[{"candidate_id":"C1","reason":"Modelde ev sahibi galibiyetinin %50,0 olması çifte şansı destekliyor."},{"candidate_id":"C3","reason":"Ev sahibinin %50,0 galibiyet şansı beraberlik korumasıyla destekleniyor."}]},
+                {"variant":"mixed","picks":[{"candidate_id":"C2","reason":"Toplam gol için modeldeki %20,0 olasılığı bu maçta değerlendirdim."},{"candidate_id":"C4","reason":"Skor dağılımında en az üç golün payı %20,0 olarak hesaplanıyor."}]}
             ]}"""
         return '{"coupons":[{"variant":"balanced","picks":[{"candidate_id":"C1","reason":"ok"}]}]}'
 
@@ -212,6 +212,7 @@ render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
     assert not app.exception and not app.error and app.success
     assert calls == ["GOOGLE_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY"]
     assert any("ilk yanıtı doğrulandı" in caption.value for caption in app.caption)
+    assert submissions[1]["coupons"][0]["picks"][0]["reason"].startswith("Modelde ev sahibi")
     assert submissions[1]["ai_model"] == f"NVIDIA NIM: {NVIDIA_MODEL}"
     assert submissions[0]["request_id"] != submissions[1]["request_id"]
 
