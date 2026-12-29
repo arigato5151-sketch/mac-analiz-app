@@ -1762,7 +1762,8 @@ def render_auto_coupon(
     if nvidia_only:
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
-            "doğrulanmış maç verisi arar. NVIDIA her gerekçeyi kısa bir Türkçe cümleyle yazar. Sayılar ve gol yönü kontrol edilir. "
+            "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
+            "ayrı bir Türkçe gerekçe yazar. Sayılar, gol yönü ve tekrarlanan kalıplar kontrol edilir. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )
     try:
@@ -1977,7 +1978,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 12,
+                "market_diversity_version": 13,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2093,8 +2094,8 @@ def render_auto_coupon(
     if st.session_state.pop("ai_coupon_saved_day", None) == selected_day:
         st.success("Dengeli ve Karma kuponlar kaydedildi.")
         if st.session_state.pop("ai_coupon_saved_nvidia", False):
-            st.caption("NVIDIA’nın ilk yanıtı doğrulandı. Düzeltme isteği gönderilmedi. "
-                       "Gerekçeleri NVIDIA yazdı.")
+            st.caption("NVIDIA’nın ilk seçim yanıtı doğrulandı. Düzeltme isteği gönderilmedi. "
+                       "Nemotron Super her maçın gerekçesini ayrı yazdı.")
     if can_generate_as_user and nvidia["api_key"]:
         with st.expander("Yedek sağlayıcı kontrolü"):
             st.caption("NVIDIA iki örnek maçla sınanır. Kupon kaydedilmez.")

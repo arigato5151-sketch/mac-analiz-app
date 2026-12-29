@@ -2,7 +2,9 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app.coupon_evidence import coupon_evidence, checked_coupon_reason, nvidia_match_facts
+from app.coupon_evidence import (
+    checked_coupon_reason, coupon_evidence, nvidia_match_facts, reason_pattern, repeated_pattern, writing_focus,
+)
 from app.coupon_results import describe_coupon_market
 
 
@@ -158,3 +160,50 @@ def test_motherwell_under_does_not_imply_unlikely_to_score():
         checked_coupon_reason("Motherwell 1,20 ile 1,5 altında, gol olasılığı düşük.", candidate, facts)
     valid = "Motherwell için 1,20 gol beklentisi 1,5 eşiğinin altında ve ikinci gol ihtimali düşük."
     assert checked_coupon_reason(valid, candidate, facts) == valid
+
+
+def test_names_and_numbers_cannot_disguise_repeated_coupon_text():
+    first = reason_pattern(
+        "Coventry Brentford maçında 3,5 gol pazar sınırı altında, beklenen gol 2,98, ihtimal %65,2.",
+        "Coventry – Brentford",
+    )
+    for fixture, reason in (
+        ("Ipswich – Chelsea", "Ipswich Chelsea maçında 3,5 gol pazar sınırı altında, beklenen gol 3,11, ihtimal %62,3."),
+        ("Aberdeen – Motherwell", "Aberdeen Motherwell maçında Motherwell 1,5 gol pazar sınırı altında, beklenen gol 1,20, ihtimal %66,3."),
+        ("ST Johnstone – Heart Of Midlothian",
+         "ST Johnstone Heart Of Midlothian maçında 2,5 gol pazar sınırı üstü, beklenen gol 3,79, ihtimal %73,0."),
+    ):
+        assert repeated_pattern(reason_pattern(reason, fixture), [first])
+    different = reason_pattern("Chelsea'nin son 5 maçının 4'ünde en az 3 gol çıktı.", "Ipswich – Chelsea")
+    assert not repeated_pattern(different, [first])
+
+
+def test_focus_varies_by_measured_form_and_available_statistics():
+    counts = {}
+    rule = {"kind": "team_goals", "line": 1.5, "outcome": "üst"}
+    data = {"Hearts beklenen gol": "2,03", "Son maçlarda ST Johnstone en az 2 gol yedi": "5/5",
+            "seçimi destekleyen en olası skor": "1-2", "seçimi bozan en olası skor": "1-1"}
+    first, form = writing_focus(data, rule, counts)
+    assert first == "rakip savunma" and form == {"Son maçlarda ST Johnstone en az 2 gol yedi": "5/5"}
+    second, forecast = writing_focus(data, rule, counts)
+    assert first != second and forecast["Hearts beklenen gol"] == "2,03"
+    weak = data | {"Son maçlarda ST Johnstone en az 2 gol yedi": "1/5"}
+    assert writing_focus(weak, rule, {})[1] == forecast
+
+
+def test_quoted_threshold_is_not_itself_a_statistical_justification():
+    rule = {"kind": "total_goals", "line": 2.5, "outcome": "üst"}
+    facts = nvidia_match_facts({"Maç toplamı beklenen gol": "3,11"}, rule)
+    with pytest.raises(ValueError, match="sayısal"):
+        checked_coupon_reason("Ipswich ile Chelsea arasında 2,5 gol üstü mantıklı görünüyor.",
+                              {"market": "2,5 gol üst", "settlement": rule}, facts)
+
+
+def test_winless_home_run_can_support_away_without_claiming_home_is_unbeaten():
+    selection = {"market": "X2", "match": "Estoril – Alverca",
+                 "settlement": {"kind": "double_chance", "outcome": "X2"}}
+    source = {"Son maçlarda Estoril kazanamadı": "5/5"}
+    correct = "Son 5 maçta Estoril kazanamadı, bu da Alverca'nın yenilmez kalma tercihini destekliyor."
+    assert checked_coupon_reason(correct, selection, source) == correct
+    with pytest.raises(ValueError, match="Galibiyetsiz"):
+        checked_coupon_reason("Estoril son 5 maçında yenilmediği için Alverca bu maçta zorlanabilir.", selection, source)

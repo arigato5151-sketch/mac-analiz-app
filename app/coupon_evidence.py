@@ -1,5 +1,6 @@
 """Ground NVIDIA's own explanations in the rules used to settle coupons."""
 
+from difflib import SequenceMatcher
 from datetime import datetime, timezone
 import math
 import re
@@ -141,6 +142,11 @@ def _figures(text: str) -> set[str]:
         r"\b(?:son\s+)?(\d+)\s+maç(?:ın|ta|tan|ında|ının|ından)\s+(\d+)(?=[’'‘]|\s+(?:tanes|kez))",
         r"\2/\1", text, flags=re.I,
     )
+    text = re.sub(
+        r"\b(?:son\s+)?(3|4|5|üç|dört|beş)\s+maç(?:ı?n?ın|ında|ta|ının|ın)?\s+(?:da\b|tamamında|hepsinde)",
+        lambda m: "/".join([{"üç": "3", "dört": "4", "beş": "5"}.get(m[1], m[1])] * 2),
+        text, flags=re.I,
+    )
     values = set()
     for token in _FIGURE.findall(text.replace("% ", "%")):
         number = token.strip("%").replace(",", ".").replace("–", "-")
@@ -183,6 +189,106 @@ def _form_frequencies(facts: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def writing_focus(
+    facts: dict[str, str], rule: dict[str, Any] | None, counts: dict[str, int],
+) -> tuple[str, dict[str, str]]:
+    """Choose a verifiable angle, never words to insert in the model's prose."""
+    rule = rule or {}
+    kind = rule.get("kind")
+    base = nvidia_match_facts(facts, rule)
+    choices = []
+    form = []
+    for label, value in facts.items():
+        if label.startswith("Son maçlarda ") and re.fullmatch(r"[0-5]/[3-5]", value):
+            hits, size = map(int, value.split("/"))
+            if hits / size >= 0.75:
+                form.append((hits / size, size, label, value))
+    if form:
+        rate, size, label, value = max(form)
+        topic = "son maçlardaki eğilim"
+        if kind == "team_goals":
+            topic = "rakip savunma" if "yedi" in label or "yemedi" in label else "takımın gol üretimi"
+        elif kind == "double_chance":
+            topic = "galibiyet hasreti" if "kazanamadı" in label else "yenilmezlik serisi"
+        choices.append((0 if rate == 1 else 2, topic, {label: value}))
+    if kind == "btts":
+        scoring = {k: v for k, v in facts.items() if k.endswith("gol atma olasılığı")}
+        if len(scoring) == 2:
+            choices.append((1, "iki takımın ayrı ayrı gol bulma şansı", scoring))
+    if kind == "double_chance":
+        outcomes = {k: v for k, v in facts.items() if k.endswith("galibiyeti") or k == "beraberlik"}
+        if len(outcomes) == 2:
+            choices.append((1, "çifte şansı oluşturan iki sonuç", outcomes))
+    if "gol beklentisi ve pazar sınırı" in base:
+        expected = {k: v for k, v in base.items() if k.endswith("beklenen gol") or "pazar sınırı" in k}
+        topic = "takımın gol beklentisi" if kind == "team_goals" else "toplam gol beklentisi"
+        choices.append((1, topic, expected))
+    score = "seçimi destekleyen en olası skor"
+    if score in facts:
+        choices.append((3, "olası skor senaryosu (ev sahibi önce)", {score: facts[score]}))
+    if not choices:
+        return "seçime özgü model verisi", base
+    # Prefer a strong signal, but alternate sources when several fixtures
+    # share the same market. Never count a different team name as a new angle.
+    _, topic, selected = min(choices, key=lambda item: (item[0] + 2 * counts.get(item[1], 0), item[0]))
+    counts[topic] = counts.get(topic, 0) + 1
+    return topic, selected
+
+
+def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) -> dict[str, Any]:
+    """Supply facts and an open question to the writer. No suggested answer."""
+    rule = candidate.get("settlement") or {}
+    market = candidate["market"]
+    if rule.get("kind") == "double_chance":
+        market = {"1X": "Ev sahibi yenilmez", "X2": "Deplasman takımı yenilmez",
+                  "12": "Maç berabere bitmez"}.get(rule["outcome"], market)
+    if any(k.startswith("Son maçlarda ") for k in facts):
+        label, ratio = next(iter(facts.items()))
+        hits, games = ratio.split("/")
+        facts = {"İncelenen son maç sayısı": games, "Olay": label.removeprefix("Son maçlarda "),
+                 "Olayın görüldüğü maç sayısı": hits}
+        question = "Son kaç maçta bu durum görüldü, bunun tercihle bağlantısı ne?"
+    elif "gol beklentisi ve pazar sınırı" in facts:
+        expectation = next(v for k, v in facts.items() if k.endswith("beklenen gol"))
+        question = f"{expectation} gol beklentisi hangi eşiğin altında veya üzerinde? İki sayıyı da yaz."
+    elif topic.startswith("iki takım"):
+        question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
+    elif topic.startswith("çifte şans"):
+        question = "Bu iki olasılık hangi takımın yenilmeme beklentisini destekliyor?"
+        if rule.get("outcome") == "12":
+            question = "İki galibiyet olasılığı beraberlik dışındaki seçimi nasıl destekliyor?"
+    elif topic.startswith("olası skor"):
+        question = "Bu olası skor hangi durumda tercihi destekler?"
+    else:
+        question = "Bu veri maçtaki tercihi neden destekliyor?"
+    return {"Maç": candidate["match"], "Seçim": market, "İstatistik": facts, "Soru": question}
+
+
+def reason_pattern(reason: str, fixture: str) -> tuple[str, ...]:
+    """Ignore substituted names, figures, possessives and punctuation."""
+    def fold(text: str) -> str:
+        return text.replace("İ", "i").replace("I", "ı").lower()
+
+    text = fold(reason)
+    teams = [fold(name.strip()) for name in re.split(r"\s+[–—-]\s+", fixture) if name.strip()]
+    for team in sorted(teams, key=len, reverse=True):
+        text = re.sub(rf"(?<!\w){re.escape(team)}(?!\w)(?:[’']\w+)?", " takımadı ", text)
+    text = re.sub(r"(?:takımadı\s+(?:(?:ile|ve)\s+)?)+", " takımadı ", text)
+    text = re.sub(r"%?\d+(?:[.,:/–-]\d+)*%?(?:[’']\w+)?", " sayı ", text)
+    return tuple(re.findall(r"\w+", text))
+
+
+def repeated_pattern(pattern: tuple[str, ...], previous: list[tuple[str, ...]]) -> bool:
+    """Catch the same sentence with a different fixture or a minor word edit."""
+    return any(
+        pattern == other or (
+            min(len(pattern), len(other)) >= 7
+            and SequenceMatcher(None, other, pattern, autojunk=False).ratio() >= 0.80
+        )
+        for other in previous
+    )
+
+
 def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str, str]) -> str:
     """Validate the supplied prose without rewriting it or inventing missing text."""
     reason = value.strip() if isinstance(value, str) else ""
@@ -207,13 +313,24 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     for label, fact in (facts | _form_frequencies(facts)).items():
         numbers = _figures(fact)
         allowed.update(numbers)
-        if "bozan" not in label:
+        if "bozan" not in label and "pazar sınırı" not in label:
             support.update(numbers)
     rule = candidate.get("settlement") or {}
     if rule.get("kind") in ("total_goals", "team_goals") and "line" in rule:
         threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
         allowed.add(str(threshold))
     cited = _figures(reason)
+    # An unbroken streak may also be expressed as "son beş maçtır" or
+    # "son 5 karşılaşmada". Do not accept a partial run as a perfect one.
+    for label, ratio in facts.items():
+        if label.startswith("Son maçlarda ") and ratio in {"5/5", "4/4", "3/3"}:
+            n = ratio[0]
+            word = {"5": "beş", "4": "dört", "3": "üç"}[n]
+            if re.search(rf"\b(?:son\s+)?(?:{n}|{word})\s+(?:maç|karşılaşma)\w*\b", text):
+                cited.add(ratio)
+                allowed.add(n)
+    if candidate.get("probability"):
+        allowed.update(_figures(f"%{100 * candidate['probability']:.1f}"))
     if missing := cited - allowed:
         bad = ", ".join(sorted(missing))[:50]
         raise ValueError(f"Gerekçedeki şu değerler maç verisinde doğrulanamadı: {bad}.")
@@ -239,6 +356,21 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                 aligned = value < rule["line"] if under else value > rule["line"]
                 if not aligned or not re.search(below if under else above, comparison):
                     raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
+    if rule.get("kind") == "double_chance":
+        for label in facts:
+            if label.startswith("Son maçlarda ") and label.endswith(" kazanamadı"):
+                subject = label.removeprefix("Son maçlarda ").removesuffix(" kazanamadı")
+                others = [n for n in candidate.get("match", "").split(" – ") if n and n != subject]
+                for mention in re.finditer(rf"\b{re.escape(subject)}\b", reason, re.I):
+                    clause = re.split(r"[,;.!?]", reason[mention.end():], maxsplit=1)[0]
+                    for team in others:
+                        clause = re.split(re.escape(team), clause, flags=re.I)[0]
+                    if re.search(r"\b(?:yenilme|mağlup olma|kaybetme)", clause, re.I):
+                        raise ValueError("Galibiyetsiz seri yenilmezlik olarak anlatılamaz.")
+        side = rule.get("outcome")
+        other = {"1X": "X2", "X2": "1X"}.get(side)
+        if other and re.search(rf"\b{other}\b", reason, re.I):
+            raise ValueError("Çifte şans yönü seçimle çelişiyor.")
     if rule.get("kind") == "btts":
         opposite = "yok" if rule["outcome"] == "yes" else "var"
         if re.search(rf"\b(?:kg|karşılıklı gol)\W+{opposite}\b", text):

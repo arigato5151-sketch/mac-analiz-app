@@ -95,7 +95,8 @@ from app.main import render_auto_coupon
 matches = [dict(id=i, home_team_id=i, away_team_id=i+2, status="scheduled",
                 match_date="2099-01-01T15:00:00Z") for i in [1,2]]
 analyses = [dict(match_id=i, ai_analysis="test", forecast={"score_matrix":[]}) for i in [1,2]]
-render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
+teams = pd.DataFrame([dict(id=i, name=f"Takım {i}") for i in range(1,5)])
+render_auto_coupon(matches, analyses, teams, date(2099,1,1))
 """).run()
     assert not app.exception and not app.button[0].disabled
     app.button[0].click().run()
@@ -180,11 +181,22 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
         if kwargs["api_key"] == "NVIDIA_API_KEY" and calls.count("NVIDIA_API_KEY") == 1:
             raise ai_match_analysis.MatchAnalysisAIError("NVIDIA offline")
         if kwargs["api_key"] == "NVIDIA_API_KEY":
-            return """{"coupons":[
-                {"variant":"balanced","picks":[{"candidate_id":"C1","reason":"Modelde ev sahibi galibiyetinin %50,0 olması çifte şansı destekliyor."},{"candidate_id":"C3","reason":"Ev sahibinin %50,0 galibiyet şansı beraberlik korumasıyla destekleniyor."}]},
-                {"variant":"mixed","picks":[{"candidate_id":"C2","reason":"Toplam gol için modeldeki %20,0 olasılığı bu maçta değerlendirdim."},{"candidate_id":"C4","reason":"Skor dağılımında en az üç golün payı %20,0 olarak hesaplanıyor."}]}
-            ]}"""
+            return '{"selections":"balanced=C1,C3|mixed=C2,C4"}'
         return '{"coupons":[{"variant":"balanced","picks":[{"candidate_id":"C1","reason":"ok"}]}]}'
+
+    def write(ctx, provider):
+        home = ctx["Maç"].split(" – ")[0]
+        side = 0 if "1" in home else 1
+        if "2,5" in ctx["Seçim"]:
+            side += 2
+        return [
+            'Modelde ev sahibi galibiyetinin %50,0 olması çifte şansı destekliyor.',
+            'Ev sahibinin %50,0 galibiyet şansı beraberlik korumasıyla destekleniyor.',
+            'Modeldeki 2-1 skor senaryosu toplam golün 2,5 üstünde kalmasını destekliyor.',
+            'Ev sahibinin 2-1 galip gelmesi durumunda en az 3 gol şartı karşılanır.',
+        ][side]
+
+    monkeypatch.setattr(ai_match_analysis, "_write_nvidia_reason", write)
 
     def save(**kwargs):
         submissions.append(kwargs)
@@ -200,7 +212,8 @@ from app.main import render_auto_coupon
 matches = [dict(id=i, home_team_id=i, away_team_id=i+2, status="scheduled",
                 match_date="2099-01-01T15:00:00Z") for i in [1,2]]
 analyses = [dict(match_id=i, ai_analysis="test", forecast={"score_matrix":[[0.2,0.2],[0.2,0.1],[0.1,0.2]]}) for i in [1,2]]
-render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
+teams = pd.DataFrame([dict(id=i, name=f"Takım {i}") for i in range(1,5)])
+render_auto_coupon(matches, analyses, teams, date(2099,1,1))
 """).run()
     app.checkbox[0].check().run()
     app.button[0].click().run()
@@ -211,7 +224,7 @@ render_auto_coupon(matches, analyses, pd.DataFrame(), date(2099,1,1))
     app.button[0].click().run()
     assert not app.exception and not app.error and app.success
     assert calls == ["GOOGLE_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY"]
-    assert any("ilk yanıtı doğrulandı" in caption.value for caption in app.caption)
+    assert any("ilk seçim yanıtı doğrulandı" in caption.value for caption in app.caption)
     assert submissions[1]["coupons"][0]["picks"][0]["reason"].startswith("Modelde ev sahibi")
     assert submissions[1]["ai_model"] == f"NVIDIA NIM: {NVIDIA_MODEL}"
     assert submissions[0]["request_id"] != submissions[1]["request_id"]
