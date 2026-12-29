@@ -151,7 +151,15 @@ def _figures(text: str) -> set[str]:
 
 
 def nvidia_match_facts(facts: dict[str, str]) -> dict[str, str]:
-    """Express recent form as a measured frequency, distinct from a forecast."""
+    """Limit the writing prompt to statistics relevant to the selected market."""
+    # A goals pick needs only its own expectation and the outcome probability.
+    # Keep unrelated scores and form percentages out of a short explanation.
+    if any(label.endswith("beklenen gol") for label in facts):
+        return {k: v for k, v in facts.items() if k.endswith("beklenen gol") or k == "seçimin gerçekleşme olasılığı"}
+    return _form_frequencies(facts)
+
+
+def _form_frequencies(facts: dict[str, str]) -> dict[str, str]:
     result = {}
     for label, value in facts.items():
         if label.startswith("Son maçlarda ") and re.fullmatch(r"[0-5]/[3-5]", value):
@@ -184,7 +192,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     # market lines and a contrary score are not evidence in favour of a pick.
     support = set()
     allowed = _figures(market + " " + candidate.get("match", ""))
-    for label, fact in (facts | nvidia_match_facts(facts)).items():
+    for label, fact in (facts | _form_frequencies(facts)).items():
         numbers = _figures(fact)
         allowed.update(numbers)
         if "bozan" not in label:

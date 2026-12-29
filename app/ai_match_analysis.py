@@ -2314,26 +2314,22 @@ def generate_ai_coupon_variants(
                 continue
             offered = {ref for pair in valid_pairs for refs in pair.values() for ref in refs}
             task = (
-                "Türkçe yazan bir futbol yorumcususun. Çıktı dili Türkçe (tr-TR). "
-                "Doğrulanmış verileri incele. valid_pairs içinden en iyi "
-                "desteklenen TEK satırı seç. Olasılık ve oran çarpımları önceden doğrulandı. "
-                "Satırları karıştırma. Satırdaki balanced ve mixed adaylarını aynı gruplarda "
-                "tut. Her seçim için reason metnini KENDİN Türkçe yaz (60–220 karakter). "
-                "Bir veya iki doğal cümlede takımın adını an ve maç verisinin seçilen pazarı "
-                "neden desteklediğini açıkla. Her seçimde yalnızca "
-                "o adayın veriler alanından en az bir sayısal dayanağı aynen kullan. "
-                "Beklenen gol varsa bu değeri kullan, yoksa olasılığı yüzde işaretiyle yaz. "
-                "Pazar çizgisi dışında veriler alanında olmayan sayı, oran veya istatistik yazma. "
-                "Takım golü ile maç toplamını ayır. Maç sonucu 2 deplasman galibiyetidir. "
-                "Kesinlik iddiası, İngilizce, kod veya hazır gerekçe kullanma. Sadece JSON döndür. "
+                "Türkçe futbol yorumcususun. valid_pairs içinden verilerin en iyi desteklediği "
+                "TEK satırı seç. Satırdaki balanced ve mixed gruplarını koru. "
+                "Her reason için kendi sözlerinle 12–20 kelimelik TEK Türkçe cümle yaz. "
+                "Takım adını ve o seçimin veriler alanından bir sayıyı aynen kullan. "
+                "Bu verinin pazarı neden desteklediğini açıkla. Takım golü ile toplam golü ayır. "
+                "İddaa oranı, başka sayı, İngilizce terim, kesinlik iddiası veya ek yorum yazma. "
+                "Sadece şu biçimde JSON döndür. "
             )
-            sample = {"candidate_id": "<aday>", "reason": "<veriye dayalı özgün Türkçe yorum>"}
+            sample = {"candidate_id": "<aday>", "reason": "<tek kısa Türkçe cümle>"}
             choices = []
             for match in compact_matches:
                 options = [
                     {
                         "candidate_id": option["candidate_id"], "pazar": option["market"],
-                        "İddaa oranı": option["iddaa_odds"], "veriler": nvidia_match_facts(evidence[option["candidate_id"]]),
+                        "İddaa oranı": option["iddaa_odds"],
+                        "veriler": nvidia_match_facts(evidence[option["candidate_id"]]),
                     }
                     for option in match["available_ai_and_model_selections"]
                     if option["candidate_id"] in offered
@@ -2346,12 +2342,10 @@ def generate_ai_coupon_variants(
                 "requested_legs": requested_legs, "minimum_odds": minimum_odds,
                 "maçlar": choices, "valid_pairs": valid_pairs,
                 "yazım_kuralı": (
-                    "Her reason için kendi cümleni yalnızca Türkçe yaz. Takım adlarını koru. "
-                    "Gol pazarında yalnız beklenen gol sayısını ve seçilen gol sınırını karşılaştır. "
-                    "Son maçların eğilimini rakam vermeden yorumlayabilirsin. Diğer pazarlarda ilgili "
-                    "olasılığın neden seçimi desteklediğini açıkla. Sayıları aynen aktar. "
-                    "Türkçe futbol terimleri kullan (gol beklentisi, alt, üst, beraberlik). "
-                    "Yanıtı vermeden önce her gerekçenin Türkçe ve seçime uygun olduğunu denetle."
+                    "Her reason tek kısa Türkçe cümle, en çok 20 kelime. "
+                    "Gol pazarında beklenen golü pazar çizgisiyle karşılaştır. "
+                    "Diğer pazarlarda olasılığı yüzde işaretiyle kullan. "
+                    "Tüm istatistikleri sıralama. Tek dayanak yeterli."
                 ),
             }
         output_shape = {"coupons": [
