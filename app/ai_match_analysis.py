@@ -6,10 +6,12 @@ import hashlib
 import inspect
 import json
 import math
+import random
 import re
 import time
 import unicodedata
 from collections.abc import Iterable
+from heapq import nlargest
 from itertools import combinations
 from typing import Any
 
@@ -1910,38 +1912,67 @@ def _coupon_order_error(balanced: dict[str, Any], mixed: dict[str, Any]) -> str:
     return " ".join(errors)
 
 
-def _nvidia_retry_options(allowed: dict[str, dict[str, Any]], legs: int) -> list[dict[str, Any]]:
-    """Offer valid alternatives on retry, never synthesize or save a model reply."""
-    # Bound pair comparisons even for large match days and long coupons.
-    if math.comb(len(allowed), legs) > 250:
-        return []
+def _nvidia_groups(allowed: dict[str, dict[str, Any]], legs: int) -> Iterable[tuple[str, ...]]:
+    """Enumerate small pools. Sample complementary groups for large match days."""
+    if math.comb(len(allowed), legs) <= 400:
+        yield from combinations(allowed, legs)
+        return
+    by_match: dict[int, dict[str, str]] = {}
+    for ref in sorted(allowed, key=lambda key: allowed[key]["probability"], reverse=True):
+        pick = allowed[ref]
+        mid, market = coupon_market_key(pick["match_id"], pick["market"])
+        by_match.setdefault(mid, {}).setdefault(market, ref)
+    fixtures = list(by_match)
+    shared = [mid for mid in fixtures if len(by_match[mid]) >= 2]
+    overlap = max(0, 2 * legs - len(fixtures))
+    if overlap > len(shared):
+        return
+    # Local, reproducible sampling. Each draw supplies both sides, even when
+    # the only way to form a pair is to share fixtures with different markets.
+    rng = random.Random(0)
+    for attempt in range(160):
+        common = shared[:overlap]
+        separate = [mid for mid in fixtures if mid not in common][:2 * (legs - overlap)]
+        options = {mid: list(by_match[mid].values()) for mid in common + separate}
+        if attempt >= 40:
+            for refs in options.values():
+                rng.shuffle(refs)
+        for side in (0, 1):
+            refs = [options[mid][side] for mid in common]
+            refs.extend(options[mid][0] for mid in separate[side::2])
+            yield tuple(sorted(refs))
+        rng.shuffle(shared)
+        rng.shuffle(fixtures)
+
+
+def _nvidia_pairs(allowed: dict[str, dict[str, Any]], legs: int) -> list[dict[str, Any]]:
+    """Prevalidate the first prompt. Never use these groups to fill a reply."""
     groups = []
-    for refs in combinations(allowed, legs):
+    for refs in dict.fromkeys(_nvidia_groups(allowed, legs)):
         picks = [allowed[ref] for ref in refs]
         fixtures = {p["match_id"] for p in picks}
         if len(fixtures) != legs:
             continue
         total = coupon_total_odds(p.get("iddaa_odds") for p in picks)
-        if total is None:
-            continue
         probability = math.prod(p["probability"] for p in picks)
         markets = {coupon_market_key(p["match_id"], p["market"]) for p in picks}
         groups.append((refs, fixtures, markets, probability, total))
-    # All priced NIM candidates at the 60% floor are eligible for both variants.
-    pairs = []
-    for b, b_games, b_keys, bp, bo in groups:
-        for m, m_games, m_keys, mp, mo in groups:
-            if bp >= mp and bo <= mo and b_keys.isdisjoint(m_keys):
-                pairs.append((len(b_games | m_games), bp * mp, b, m))
+    # At the NVIDIA floor each candidate qualifies for either variant.
+    pairs = (
+        (len(b_games | m_games), bp * mp, b, m)
+        for b, b_games, b_keys, bp, bo in groups
+        for m, m_games, m_keys, mp, mo in groups
+        if bp >= mp and (bo is None or mo is None or bo <= mo) and b_keys.isdisjoint(m_keys)
+    )
     return [
         {"balanced": list(b), "mixed": list(m)}
-        for _, _, b, m in sorted(pairs, reverse=True)[:8]
+        for _, _, b, m in nlargest(8, pairs)
     ]
 
 
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
-    evidence: dict[str, dict[str, str]],
+    evidence: dict[str, dict[str, str]], valid_pairs: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Accept only complete, reasoned NIM picks. Never substitute a model candidate."""
     coupons = payload.get("coupons") if isinstance(payload, dict) else None
@@ -1990,12 +2021,9 @@ def _complete_nvidia_coupons(
         result[variant] = {"variant": variant, "picks": selected, "ai_model": model}
     issue = _coupon_order_error(result["balanced"], result["mixed"])
     if issue:
-        raise ValueError(
-            f"{issue} "
-            f"Önceki balanced adayların {', '.join(refs['balanced'])}, "
-            f"mixed adayların {', '.join(refs['mixed'])}. "
-            "Hem olasılık hem oran koşulunu birlikte sağlayacak adayları seç."
-        )
+        raise ValueError(issue)
+    if not any(all(set(refs[v]) == set(pair[v]) for v in refs) for pair in valid_pairs):
+        raise ValueError("Seçimler aynı doğrulanmış kupon çiftine ait olmalı.")
     return [result["balanced"], result["mixed"]]
 
 
@@ -2192,80 +2220,68 @@ def generate_ai_coupon_variants(
                     "doğrulanmış gerekçesi olan yeterli farklı seçim yok. Otomatik tamamlama yapılmadı."
                 )
                 continue
+            valid_pairs = _nvidia_pairs(nim_allowed, requested_legs)
+            if not valid_pairs:
+                provider_errors.append(
+                    "NVIDIA için oran ve olasılık koşullarını birlikte sağlayan kupon çifti "
+                    "bulunamadı. Otomatik tamamlama yapılmadı."
+                )
+                continue
+            offered = {ref for pair in valid_pairs for refs in pair.values() for ref in refs}
             task = (
-                f"Her iki kupon için en az {NVIDIA_MIN_PROBABILITY:.2f} model olasılığı şart. "
-                "Önce yüksek model olasılığını gözet. Mümkünse iki kuponda farklı maçlar kullan. "
-                "Her aday için evidence alanında o pazara ait doğrulanmış gerekçeler var. "
-                "Maç yorumuyla çelişki varsa doğrulanmış veriyi esas al. Seçtiğin pazarı "
-                "en iyi açıklayan gerekçenin anahtarını evidence_id olarak aynen ver. "
-                "F yakın maçları, M skor dağılımını gösterir. Form verisi tutarlıysa F, "
-                "zayıf veya çelişkiliyse M kullan. Başka adaya ait gerekçe veya serbest metin verme. "
+                "Maç yorumlarını ve doğrulanmış verileri incele. valid_pairs içinden en iyi "
+                "desteklenen TEK satırı seç. Olasılık ve oran çarpımları önceden doğrulandı. "
+                "Satırları karıştırma. Satırdaki balanced ve mixed adaylarını aynı gruplarda "
+                "tut. Her candidate_id için yalnızca kendi evidence anahtarlarından birini "
+                "evidence_id olarak yaz. F son maçlar, M skor dağılımıdır. Yorumla çelişkide "
+                "doğrulanmış veriyi esas al. Açıklama ekleme. Tüm seçimleri içeren JSON döndür. "
             )
             sample = {"candidate_id": "<aday>", "evidence_id": "<adayın evidence anahtarı>"}
             choices = []
             for match in compact_matches:
                 options = [
-                    {k: v for k, v in option.items() if k != "reason"}
+                    {k: v for k, v in option.items() if k not in ("reason", "eligible_variants")}
                     | {"evidence": evidence[option["candidate_id"]]}
                     for option in match["available_ai_and_model_selections"]
-                    if option["candidate_id"] in nim_allowed
+                    if option["candidate_id"] in offered
                 ]
                 if options:
                     choices.append(match | {"available_ai_and_model_selections": options})
-            ranked_refs = sorted(nim_allowed, key=lambda ref: nim_allowed[ref]["probability"], reverse=True)
-            # Keep the ID constraints close to the response, after long match commentary.
-            prompt = request_context | {
-                "matches": choices,
-                "eligible_ids": {
-                    variant: [ref for ref in ranked_refs if variant in coupon_variants_for_market(nim_allowed[ref])]
-                    for variant in ("balanced", "mixed")
-                },
-                "required_picks_per_coupon": requested_legs,
-            }
+            prompt = request_context | {"matches": choices, "valid_pairs": valid_pairs}
         output_shape = {"coupons": [
             {"variant": variant, "picks": [sample] * requested_legs}
             for variant in ("balanced", "mixed")
         ]}
-        provider_instructions = instructions + task + json.dumps(output_shape, ensure_ascii=False)
+        provider_instructions = ("" if nvidia else instructions) + task + json.dumps(output_shape, ensure_ascii=False)
         try:
-            for attempt in range(2 if nvidia else 1):
-                raw = generate_match_analysis(
-                    prompt,
-                    api_key=provider_key,
-                    model=provider_model,
-                    instructions_override=provider_instructions,
-                    json_mode=True,
-                    max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
-                    provider=str(provider_config.get("provider", "google")),
-                    base_url=provider_config.get("base_url"),
-                    strict_json_schema=bool(provider_config.get("strict_json_schema")),
-                    reasoning_effort=provider_config.get("reasoning_effort"),
-                    extra_body=provider_config.get("extra_body"),
-                    request_timeout_seconds=int(
-                        provider_config.get("request_timeout_seconds", 30)
-                    ),
-                )
-                try:
-                    payload = _parse_coupon_response(raw)
-                    if nvidia:
-                        return _complete_nvidia_coupons(payload, nim_allowed, requested_legs, selected_model, evidence)
-                except ValueError as exc:
-                    if not nvidia:
-                        raise
-                    if attempt:
-                        raise MatchAnalysisAIError(
-                            f"İki yanıt da geçersiz. {exc} Otomatik tamamlama yapılmadı."
-                        ) from exc
-                    print(f"NVIDIA kupon doğrulaması: {exc} Yeniden isteniyor.")
-                    prompt = prompt | {"correction": f"{exc} Her iki kuponu yeniden üret."}
-                    alternatives = _nvidia_retry_options(nim_allowed, requested_legs)
-                    if alternatives:
-                        prompt["valid_pairs"] = alternatives
-                        prompt["correction"] += (
-                            " valid_pairs içindeki satırlar iki kuralı da sağlar. Maç verilerine "
-                            "göre tek satır seç, satırları karıştırma. Tüm adayları kendi "
-                            "evidence_id değerleriyle coupons şemasında eksiksiz döndür."
-                        )
+            raw = generate_match_analysis(
+                prompt,
+                api_key=provider_key,
+                model=provider_model,
+                instructions_override=provider_instructions,
+                json_mode=True,
+                max_output_tokens=int(provider_config.get("max_output_tokens", 4096)),
+                provider=str(provider_config.get("provider", "google")),
+                base_url=provider_config.get("base_url"),
+                strict_json_schema=bool(provider_config.get("strict_json_schema")),
+                reasoning_effort=provider_config.get("reasoning_effort"),
+                extra_body=provider_config.get("extra_body"),
+                request_timeout_seconds=int(
+                    provider_config.get("request_timeout_seconds", 30)
+                ),
+            )
+            try:
+                payload = _parse_coupon_response(raw)
+                if nvidia:
+                    return _complete_nvidia_coupons(
+                        payload, nim_allowed, requested_legs, selected_model, evidence, valid_pairs
+                    )
+            except ValueError as exc:
+                if not nvidia:
+                    raise
+                raise MatchAnalysisAIError(
+                    f"NVIDIA yanıtı geçersiz. {exc} Düzeltme istenmedi. Otomatik tamamlama yapılmadı."
+                ) from exc
             if not isinstance(payload, dict) or not isinstance(
                 payload.get("coupons"), list
             ):
