@@ -91,3 +91,19 @@ def test_recent_form_in_natural_turkish_must_match_recorded_ratio():
     assert checked_coupon_reason(reason, candidate, facts) == reason
     with pytest.raises(ValueError):
         checked_coupon_reason(reason.replace("4'ünde", "3'ünde"), candidate, facts)
+
+
+@pytest.mark.parametrize(("value", "issue"), [
+    (None, "göndermedi"),
+    ("Üst bekliyorum.", "karakter"),
+    ("St Johnstone and Hearts have 3.79 expected goals in this match.", "Türkçe"),
+])
+def test_rejected_prose_reports_which_check_failed(value, issue):
+    with pytest.raises(ValueError, match=issue):
+        checked_coupon_reason(value, {"market": "2,5 gol üst"}, {"Maç toplamı beklenen gol": "3,79"})
+
+
+def test_hearts_team_name_in_turkish_reason():
+    reason = "ST Johnstone ve Heart Of Midlothian maçında 3,79 gol beklentisi 2,5 sınırının üzerinde."
+    candidate = {"market": "2,5 gol üst", "settlement": {"kind": "total_goals", "outcome": "üst"}}
+    assert checked_coupon_reason(reason, candidate, {"Maç toplamı beklenen gol": "3,79"}) == reason

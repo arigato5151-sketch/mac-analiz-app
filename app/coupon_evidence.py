@@ -153,10 +153,12 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     """Validate the supplied prose without rewriting it or inventing missing text."""
     reason = value.strip() if isinstance(value, str) else ""
     market = candidate["market"]
-    if not 35 <= len(reason) <= 300 or not turkish_commentary(
-        reason, {"medium": [{"reason": reason, "market": market}]}
-    ):
-        raise ValueError("Her seçim için 35–300 karakterlik Türkçe gerekçe gerekli.")
+    if not reason:
+        raise ValueError("NVIDIA seçim gerekçesi göndermedi.")
+    if not 35 <= len(reason) <= 300:
+        raise ValueError(f"Gerekçe {len(reason)} karakter. 35–300 karakter olmalı.")
+    if not turkish_commentary(reason, {"medium": [{"reason": reason, "market": market}]}):
+        raise ValueError("Gerekçe Türkçe dil veya futbol terimi kontrolünden geçmedi.")
     text = reason.lower().replace("i̇", "i")
     if (
         reason == candidate.get("reason")
