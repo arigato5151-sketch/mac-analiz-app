@@ -106,7 +106,7 @@ def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
 
 def _quality_context(probabilities):
     return {"requested_legs": 2, "minimum_odds": 1.40, "matches": [
-        {"match_id": i, "markets": [{
+        {"match_id": i, "match": f"Maç {i}", "commentary": "Eski yorum", "markets": [{
             "candidate_id": str(i), "market": "Wrexham 1,5 gol alt" if i == 1 else "1X",
             "probability": p, "iddaa_odds": 1.65, "profiles": ["medium", "low"],
             "evidence": {"ev sahibinin beklenen golü": "1,10"},
@@ -123,10 +123,12 @@ def test_nvidia_excludes_marginal_picks_on_first_response_and_fallback(monkeypat
         if kwargs["api_key"] == "google":
             raise ai.MatchAnalysisAIError("offline")
         prompts.append(prompt)
-        assert [m["match_id"] for m in prompt["matches"]] == [2, 3, 4, 5]
+        assert [m["maç"] for m in prompt["maçlar"]] == ["Maç 2", "Maç 3", "Maç 4", "Maç 5"]
         assert "correction" not in prompt
-        for match in prompt["matches"]:
-            for opt in match["available_ai_and_model_selections"]:
+        assert "Eski yorum" not in str(prompt)
+        assert "Türkçe" in prompt["yazım_kuralı"]
+        for match in prompt["maçlar"]:
+            for opt in match["seçenekler"]:
                 assert opt["veriler"] == {"ev sahibinin beklenen golü": "1,10"}
                 assert "evidence" not in opt and "reason" not in opt
         assert "evidence_id" not in kwargs["instructions_override"]

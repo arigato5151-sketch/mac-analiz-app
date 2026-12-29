@@ -2314,12 +2314,13 @@ def generate_ai_coupon_variants(
                 continue
             offered = {ref for pair in valid_pairs for refs in pair.values() for ref in refs}
             task = (
-                "Maç yorumlarını ve doğrulanmış verileri incele. valid_pairs içinden en iyi "
+                "Türkçe yazan bir futbol yorumcususun. Çıktı dili Türkçe (tr-TR). "
+                "Doğrulanmış verileri incele. valid_pairs içinden en iyi "
                 "desteklenen TEK satırı seç. Olasılık ve oran çarpımları önceden doğrulandı. "
                 "Satırları karıştırma. Satırdaki balanced ve mixed adaylarını aynı gruplarda "
                 "tut. Her seçim için reason metnini KENDİN Türkçe yaz (60–220 karakter). "
                 "Bir veya iki doğal cümlede takımın adını an ve maç verisinin seçilen pazarı "
-                "neden desteklediğini açıkla. Yorumdan cümle kopyalama. Her seçimde yalnızca "
+                "neden desteklediğini açıkla. Her seçimde yalnızca "
                 "o adayın veriler alanından en az bir sayısal dayanağı aynen kullan. "
                 "Beklenen gol varsa bu değeri kullan, yoksa olasılığı yüzde işaretiyle yaz. "
                 "Pazar çizgisi dışında veriler alanında olmayan sayı, oran veya istatistik yazma. "
@@ -2330,14 +2331,28 @@ def generate_ai_coupon_variants(
             choices = []
             for match in compact_matches:
                 options = [
-                    {k: v for k, v in option.items() if k in ("candidate_id", "market", "iddaa_odds")}
-                    | {"veriler": evidence[option["candidate_id"]]}
+                    {
+                        "candidate_id": option["candidate_id"], "pazar": option["market"],
+                        "İddaa oranı": option["iddaa_odds"], "veriler": evidence[option["candidate_id"]],
+                    }
                     for option in match["available_ai_and_model_selections"]
                     if option["candidate_id"] in offered
                 ]
                 if options:
-                    choices.append(match | {"available_ai_and_model_selections": options})
-            prompt = request_context | {"matches": choices, "valid_pairs": valid_pairs}
+                    # Cached commentary has already informed the candidate pool. Keep
+                    # unverified prose and unrelated figures out of the writing step.
+                    choices.append({"maç": match["match"], "seçenekler": options})
+            prompt = {
+                "requested_legs": requested_legs, "minimum_odds": minimum_odds,
+                "maçlar": choices, "valid_pairs": valid_pairs,
+                "yazım_kuralı": (
+                    "Her reason için kendi cümleni yalnızca Türkçe yaz. Takım adlarını koru. "
+                    "Beklenen golü seçilen gol sınırıyla karşılaştır. Diğer pazarlarda ilgili "
+                    "olasılığın neden seçimi desteklediğini açıkla. Sayıları aynen aktar. "
+                    "Türkçe futbol terimleri kullan (gol beklentisi, alt, üst, beraberlik). "
+                    "Yanıtı vermeden önce her gerekçenin Türkçe ve seçime uygun olduğunu denetle."
+                ),
+            }
         output_shape = {"coupons": [
             {"variant": variant, "picks": [sample] * requested_legs}
             for variant in ("balanced", "mixed")
