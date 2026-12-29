@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app.coupon_evidence import coupon_evidence, checked_coupon_reason
+from app.coupon_evidence import coupon_evidence, checked_coupon_reason, nvidia_match_facts
 from app.coupon_results import describe_coupon_market
 
 
@@ -107,3 +107,14 @@ def test_hearts_team_name_in_turkish_reason():
     reason = "ST Johnstone ve Heart Of Midlothian maçında 3,79 gol beklentisi 2,5 sınırının üzerinde."
     candidate = {"market": "2,5 gol üst", "settlement": {"kind": "total_goals", "outcome": "üst"}}
     assert checked_coupon_reason(reason, candidate, {"Maç toplamı beklenen gol": "3,79"}) == reason
+
+
+@pytest.mark.parametrize("frequency", ["%80", "yüzde 80", "son 5 maçının 4’ünde", "4/5"])
+def test_verified_form_is_independent_of_notation(frequency):
+    candidate = {"market": "2,5 gol üst", "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}
+    facts = {"Son maçlarda Hearts maçlarında toplam en az 3 gol oldu": "4/5"}
+    assert list(nvidia_match_facts(facts).values()) == ["%80"]
+    reason = f"Hearts maçlarında en az 3 gol çıkması ({frequency}) üst tercihini destekliyor."
+    assert checked_coupon_reason(reason, candidate, facts) == reason
+    with pytest.raises(ValueError, match="%90"):
+        checked_coupon_reason(reason.replace(frequency, "%90"), candidate, facts)
