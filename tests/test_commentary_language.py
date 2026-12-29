@@ -31,6 +31,13 @@ def test_turkish_accepts_team_names_and_technical_abbreviations():
     assert turkish_commentary(SUMMARY, {"low": [{"reason": "Ev sahibi daha etkili."}]})
 
 
+def test_result_code_is_not_a_winning_margin():
+    pick = {"market": "Maç sonucu 2 · Chelsea", "reason": "Chelsea'nin 2 gol farkla kazanma ihtimali %44,3."}
+    assert not turkish_commentary(SUMMARY, {"medium": [pick]})
+    pick["reason"] = "Chelsea'nin deplasmanda kazanma ihtimali %44,3."
+    assert turkish_commentary(SUMMARY, {"medium": [pick]})
+
+
 @pytest.mark.parametrize("text", [
     "Ipswich Town host Chelsea in a Premier League fixture.",
     "## Özet\nIpswich Town host Chelsea in a Premier League fixture.",

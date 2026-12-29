@@ -1460,6 +1460,7 @@ _TURKISH_OUTPUT = (
     "analysis metnini ve her reason değerini yalnızca doğal Türkçe cümlelerle yaz. "
     "Veri alanlarının adlarını metne kopyalama. Beklenen gol, karşılıklı gol, "
     "ev sahibi, deplasman, alt ve üst terimlerini kullan. "
+    "Maç sonucu 1 ev sahibi galibiyeti, 2 deplasman galibiyetidir. Kodlar gol farkı belirtmez. "
     "Yoruma '## Özet' başlığıyla başla. Gerekçede seçimi destekleyen veriyi Türkçe açıkla."
 )
 
@@ -1710,7 +1711,8 @@ def generate_match_ai_packages(
                 "ve her biri için Türkçe bir cümle yaz. Uygun seçim yoksa diziyi boş bırak. "
                 "Girdideki match_id sayısını koru. Yalnızca şu biçimde JSON döndür. "
                 '{"matches":[{"match_id":123,"risk_selections":{"low":[{"market":"...",'
-                '"reason":"Türkçe gerekçe"}],"medium":[]},"analysis":"## Özet\\n..."}]}'
+                '"reason":"Türkçe gerekçe"}],"medium":[{"market":"...",'
+                '"reason":"Türkçe gerekçe"}]},"analysis":"## Özet\\n..."}]}'
             )
 
         def request_commentary() -> str:
@@ -1747,6 +1749,7 @@ def generate_match_ai_packages(
                 # Translate the actual response without asking for a new prediction.
                 provider_instructions = _TURKISH_OUTPUT + (
                     " Verilen JSON içindeki analysis ve reason metinlerini Türkçeye çevir. "
+                    "Maç sonucu kodunu gol farkıyla karıştıran ifadeleri düzelt. "
                     "Sayıları, maç kimliğini, seçimleri ve JSON yapısını değiştirme. "
                     "Yalnızca düzeltilmiş JSON nesnesini döndür."
                 )
@@ -1816,7 +1819,7 @@ def _parse_match_packages(
         }
     if not packages and language_failures:
         raise _CommentaryLanguageError(
-            f"Maç yorumu veya seçim gerekçesi Türkçe değil. Maçlar {language_failures}"
+            f"Türkçe yorum veya seçim gerekçesi doğrulanamadı. Maçlar {language_failures}"
         )
     if not packages:
         raise _CommentaryContentError("Yapay zekâ geçerli maç paketi döndürmedi.")

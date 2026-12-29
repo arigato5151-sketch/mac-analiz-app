@@ -50,7 +50,8 @@ _ENGLISH_TERMS = re.compile(
     r"\b(?:home|away|goals?|matches|wins?|draws?|scores?|scoring|scored|concedes?|"
     r"conceded|expected|probabilit(?:y|ies)|likely|predicts?|odds|both teams|"
     r"hosts?|fixtures?|favou?rites?|strong|defen[cs]e|attacking|chances?|"
-    r"clean sheets?|per (?:game|match)|over|under|btts|no[- ]vig|"
+    r"clean sheets?|per (?:game|match)|over|under|btts|no[- ]vig|overround|"
+    r"medium|low|discrete|match|expectasyon\w*|"
     r"[a-z]+_[a-z0-9_]+)\b",
     re.IGNORECASE,
 )
@@ -84,9 +85,15 @@ def turkish_commentary(analysis: Any, selections: Any) -> bool:
         return False
     for profile in ("low", "medium"):
         items = selections.get(profile, [])
-        if not isinstance(items, list) or any(
-            not isinstance(item, dict) or not _turkish_text(item.get("reason"))
-            for item in items
-        ):
+        if not isinstance(items, list):
             return False
+        for item in items:
+            if not isinstance(item, dict) or not _turkish_text(item.get("reason")):
+                return False
+            # In 1X2 markets the selection code denotes a side, never a margin.
+            if str(item.get("market", "")).startswith("Maç sonucu ") and re.search(
+                r"\b(?:[12]|bir|iki)\s+gol\s+fark\w*\s+(?:kazan|galip|yenme)",
+                item["reason"], re.IGNORECASE,
+            ):
+                return False
     return True
