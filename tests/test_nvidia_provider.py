@@ -116,11 +116,25 @@ def test_history_is_local_and_only_first_response_prose_can_be_saved(monkeypatch
     if has_alternative:
         result = ai.generate_ai_coupon_variants(_quality_context([0.67] * 4), **options)
         assert result[0]["picks"][0]["ai_reason"] == alternative
+        assert result[0]["picks"][0]["nvidia_reason_rank"] == 3
     else:
         with pytest.raises(ai.MatchAnalysisAIError, match="aynı kalıpla.*Otomatik tamamlama yapılmadı"):
             ai.generate_ai_coupon_variants(_quality_context([0.67] * 4), **options)
     assert len(prompts) == 5
     assert all("1,37" not in str(prompt) for prompt in prompts)
+
+
+def test_first_reply_can_use_an_earlier_alternative_to_resolve_a_later_collision():
+    # The first available A would block one of the other picks. No new
+    # writing requests or locally generated sentences are needed.
+    options = [
+        [(1, "A", ("a",)), (2, "B", ("b",))],
+        [(1, "A2", ("a",)), (2, "C", ("c",))],
+        [(1, "C2", ("c",)), (2, "A3", ("a",))],
+    ]
+    assert ai._distinct_reasons(options) == {0: (2, "B"), 1: (1, "A2"), 2: (1, "C2")}
+    with pytest.raises(ValueError, match="aynı kalıpla"):
+        ai._distinct_reasons([options[1], options[2], options[1]])
 
 
 @pytest.mark.parametrize("bad", [

@@ -137,10 +137,20 @@ _FIGURE = re.compile(r"%?\d+(?:[.,]\d+)?(?:[-–/]\d+)?%?")
 def _figures(text: str) -> set[str]:
     """Treat decimal commas and points alike. Keep scores and percentages distinct."""
     text = re.sub(r"\byüzde\s+(?=\d)", "%", text, flags=re.I)
+    # Normalize only counts in a match sample, never a score or a team name.
+    text = re.sub(
+        r"\b(üç|dört|beş)(?=\s+(?:maç|karşılaşma)\w*\b)",
+        lambda m: {"üç": "3", "dört": "4", "beş": "5"}[m[1].lower()], text, flags=re.I,
+    )
+    text = re.sub(
+        r"\b(maçının|maçın|karşılaşmasının|karşılaşmanın)\s+(üçünde|dördünde|beşinde)\b",
+        lambda m: m[1] + " " + {"üçünde": "3'ünde", "dördünde": "4'ünde", "beşinde": "5'inde"}[m[2].lower()],
+        text, flags=re.I,
+    )
     # "son 5 maçın 4'ünde" is the same statistic as 4/5.
     text = re.sub(
         r"\b(?:son\s+)?(\d+)\s+(?:maç(?:ın|ta|tan|ında|ının|ından)|karşılaşma(?:nın|sının|da|dan))"
-        r"\s+(\d+)(?=[’'‘]|\s+(?:tanes|kez))",
+        r"\s+(\d+)(?=[’'‘]|[ıuiü]nd[ae]\b|\s+(?:tanes|kez))",
         r"\2/\1", text, flags=re.I,
     )
     text = re.sub(
@@ -210,7 +220,10 @@ def writing_focus(
         if kind == "team_goals":
             topic = "rakip savunma" if "yedi" in label or "yemedi" in label else "takımın gol üretimi"
         elif kind == "double_chance":
-            topic = "galibiyet hasreti" if "kazanamadı" in label else "yenilmezlik serisi"
+            if rule.get("outcome") == "12":
+                topic = "beraberlik olmadan biten maçlar"
+            else:
+                topic = "galibiyet hasreti" if "kazanamadı" in label else "yenilmezlik serisi"
         choices.append((0 if rate == 1 else 2, topic, {label: value}))
     if kind == "btts":
         scoring = {k: v for k, v in facts.items() if k.endswith("gol atma olasılığı")}
@@ -261,9 +274,11 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                  "Olayın görüldüğü maç sayısı": hits}
         # At the 75% floor partial runs can only be 3/4 or 4/5.
         frequency = "tamamında" if hits == games else f"{hits}’ünde"
-        question = f"Her cümlede 'son {games} maçının {frequency}' ifadesini rakamla kullan. "
+        question = f"'{facts['Olay']}' verisini 'son {games} maçının {frequency}' ifadesiyle anlat. "
         if rule.get("kind") == "total_goals":
-            question += "İki takımın gollerini birlikte sayıyoruz. Her cümlede 'toplam' sözcüğüyle maçtaki gol sayısını anlat."
+            question += "Goller iki takımın toplamıdır. Özne maçtaki toplam gol sayısı olsun. Tek bir takımın attığı gollerden söz etme."
+        elif rule.get("kind") == "double_chance" and rule.get("outcome") == "12":
+            question += "Kaç maçın berabere bitmediğini anlat. Kazananın kim olduğunu varsayma."
         elif label.endswith(" kazanamadı"):
             club = facts["Olay"].removesuffix(" kazanamadı")
             question += (
@@ -278,26 +293,49 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         line = _number(rule["line"])
         direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
-            f"{subject} için gol beklentisini sınırla karşılaştır. Her cümlede {expectation} ve {line} "
+            f"{subject} için gol beklentisini sınırla karşılaştır. Bu cümlede {expectation} ve {line} "
             f"sayılarının ikisini de rakamla yaz. Beklentinin sınırın {direction} kaldığını belirt. "
             "Maç toplamı söz konusuysa iki takımın da adını yaz. "
-            "Bir cümlede kıyaslamayı başa al, diğerinde iki sayıyı farklı fiillerle bağla."
+            "Sayıları hangi takıma veya maç toplamına ait olduklarıyla birlikte belirt."
         )
     elif topic.startswith("iki takım"):
         question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
     elif topic.startswith("çifte şans"):
+        pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
         question = (
-            "Galibiyetin ve beraberliğin modeldeki olasılıklarını ayrı yüzdeleriyle açıkla. "
-            "Puanı takım alır. Her iki olasılığı da doğru sonuca ve takım adına bağla."
+            f"Aynı cümlede {pairs} olasılıklarını birlikte yaz. Her iki yüzdeyi de % işaretiyle aynen koru. "
+            "Toplam hesaplama. "
         )
         if rule.get("outcome") == "12":
-            question = "İki takımın galibiyet olasılıklarını adları ve yüzdeleriyle karşılaştır. Hangi taraf daha önde?"
+            question += "İki galibiyet de beraberlik dışındaki sonuçlardır. Tek bir tarafı seçme."
+        else:
+            question += "Bu iki sonucun da hangi takıma puan getirdiğini açıkla."
     elif topic.startswith("olası skor"):
         question = (f"Her cümlede {facts['seçimi destekleyen en olası skor']} skorunu rakamla yaz. "
                     "Bu skorun seçimle nasıl örtüştüğünü koşullu anlat.")
     else:
         question = "Bu veri maçtaki tercihi neden destekliyor?"
     return {"Maç": candidate["match"], "Seçim": market, "İstatistik": facts, "Soru": question}
+
+
+def writing_plan(
+    candidate: dict[str, Any], evidence: dict[str, str], counts: dict[str, int],
+) -> tuple[dict[str, Any], list[dict[str, str]]]:
+    """Bind each sentence to its own evidence in a single isolated model request."""
+    rule = candidate.get("settlement")
+    topic, primary = writing_focus(evidence, rule, counts)
+    brief = writing_brief(candidate, topic, primary)
+    # A second measured signal reduces correlated mistakes across all three
+    # fields. A lone hypothetical score must not displace measured evidence.
+    remaining = {k: v for k, v in evidence.items() if k not in primary and "skor" not in k}
+    second_topic, secondary = writing_focus(remaining, rule, {})
+    if second_topic == "seçime özgü model verisi" or not secondary:
+        return brief, [primary] * 3
+    other = writing_brief(candidate, second_topic, secondary)
+    context = {"Maç": brief["Maç"], "Seçim": brief["Seçim"]}
+    for field, task in (("gerekce_1", brief), ("gerekce_2", other), ("gerekce_3", brief)):
+        context[field] = {key: task[key] for key in ("İstatistik", "Soru")}
+    return context, [primary, secondary, primary]
 
 
 def reason_pattern(reason: str, fixture: str) -> tuple[str, ...]:
@@ -376,8 +414,26 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         if re.search(r"\b(?:attı\w*|yedi\w*|kaydetti\w*|gol buldu\w*)\b", text):
             raise ValueError("Maçtaki toplam gol sayısı tek takımın golü gibi anlatılamaz.")
     if rule.get("kind") == "double_chance" and any(k.endswith("galibiyeti") for k in facts):
-        if not all(_figures(v) <= cited for k, v in facts.items() if k == "beraberlik" or k.endswith("galibiyeti")):
-            raise ValueError("Çifte şansın iki sonucunu da yüzdeleriyle belirtmek gerekir.")
+        outcomes = {k: v for k, v in facts.items() if k == "beraberlik" or k.endswith("galibiyeti")}
+        missing_percentages = [v for v in outcomes.values() if not _figures(v) <= cited]
+        if missing_percentages:
+            raise ValueError("Çifte şansın iki sonucunu da yüzdeleriyle belirtmek gerekir. "
+                             f"Eksik değerler: {', '.join(missing_percentages)}.")
+        if rule.get("outcome") == "12" and len(outcomes) == 2:
+            # Both team names and their corresponding percentages must appear.
+            # Merely finding the two numbers also accepts swapped percentages.
+            mentions = []
+            for label, percentage in outcomes.items():
+                club = label.removesuffix(" galibiyeti")
+                name = re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I)
+                if not name:
+                    raise ValueError("İki galibiyet olasılığı da takım adlarıyla belirtilmeli.")
+                mentions.append((name.start(), _figures(percentage)))
+            values = [_figures(m[0]) for m in re.finditer(
+                r"(?:%\s*|yüzde\s+)\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?%", text
+            )]
+            if len(values) != 2 or [v for _, v in sorted(mentions)] != values:
+                raise ValueError("Galibiyet yüzdeleri ilgili takımlarla eşleşmiyor.")
     if rule.get("kind") in ("total_goals", "team_goals") and "line" in rule:
         threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
         allowed.add(str(threshold))
@@ -419,6 +475,13 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                     raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
     if rule.get("kind") == "double_chance":
         for label in facts:
+            if label.startswith("Son maçlarda ") and label.endswith(" berabere kalmadı"):
+                club = label.removeprefix("Son maçlarda ").removesuffix(" berabere kalmadı")
+                if not re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I) or not re.search(
+                    r"\b(?:berabere (?:kalma|bitme|sonuçlanma)|beraberlik(?:le)? (?:olma|çıkma|bitme|yaşanma|görülme|yok)|"
+                    r"kazanan\w* (?:belli|çıktı)|bir taraf\w* kazan|galibiyet\w* (?:bitti|sonuçlan))", text
+                ):
+                    raise ValueError("Beraberliksiz maç sayısı doğru takımla açıklanmalı.")
             if label.startswith("Son maçlarda ") and label.endswith(" kazanamadı"):
                 subject = label.removeprefix("Son maçlarda ").removesuffix(" kazanamadı")
                 others = [n for n in re.split(r"\s+[–—-]\s+", candidate.get("match", "")) if n and n != subject]

@@ -1764,7 +1764,7 @@ def render_auto_coupon(
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
             "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
-            "üç ayrı Türkçe cümle önerir. Öncelik maç verilerine ve gol beklentisine verilir. "
+            "tek yanıtta üç Türkçe gerekçe önerir. Uygun olduğunda farklı maç verileri kullanılır. "
             "Takım adı, sayılar ve anlatım denetiminden geçen bir cümle kaydedilir. "
             "Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
@@ -1981,7 +1981,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 20,
+                "market_diversity_version": 21,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2091,15 +2091,24 @@ def render_auto_coupon(
                 st.session_state["ai_coupon_saved_nvidia"] = str(
                     variants[0].get("ai_model", "")
                 ).startswith("NVIDIA NIM:")
+                st.session_state["ai_coupon_reason_ranks"] = [
+                    pick.get("nvidia_reason_rank") for variant in variants for pick in variant["picks"]
+                ]
                 st.rerun()
             except Exception as exc:
                 st.error(f"AI kuponu oluşturulamadı veya kaydedilemedi: {exc}")
 
     if st.session_state.pop("ai_coupon_saved_day", None) == selected_day:
         st.success("Dengeli ve Karma kuponlar kaydedildi.")
+        ranks = st.session_state.pop("ai_coupon_reason_ranks", [])
         if st.session_state.pop("ai_coupon_saved_nvidia", False):
             st.caption("NVIDIA’nın ilk seçim yanıtı doğrulandı. Düzeltme isteği gönderilmedi. "
                        "Nemotron Super her maçın gerekçesini ayrı yazdı.")
+            if ranks and all(rank in (1, 2, 3) for rank in ranks):
+                st.caption(
+                    f"İlk yanıttaki üç öneriden {ranks.count(1)} seçimde birinci, "
+                    f"{ranks.count(2)} seçimde ikinci, {ranks.count(3)} seçimde üçüncü cümle kaydedildi."
+                )
     if can_generate_as_user and nvidia["api_key"]:
         with st.expander("Yedek sağlayıcı kontrolü"):
             st.caption("NVIDIA iki örnek maçla sınanır. Kupon kaydedilmez.")
