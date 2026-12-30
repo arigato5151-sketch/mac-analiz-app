@@ -10,7 +10,7 @@ import random
 import re
 import time
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from heapq import nlargest
 from itertools import combinations
@@ -2063,9 +2063,13 @@ def _write_nvidia_reason(
         extra_body=provider.get("extra_body"), max_output_tokens=350,
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
-            "Türkçe bir spor yorumcususun. Soruya 12–24 kelimelik tek bir Türkçe cümleyle yanıt ver. "
-            "İstatistikteki tüm sayıları eksiksiz ve aynen rakamla yaz. Takım adı kullan. "
-            "Yalnız verilen bilgiyi yorumla. Tahmini kesin sonuç gibi sunma. Sadece cümleyi yaz."
+            "Türkçe spor editörüsün. Aynı seçim için üç bağımsız gerekçe yaz. Her satır tek başına "
+            "anlaşılır, doğal Türkçeyle yazılmış 12–25 kelimelik bir cümle olsun. "
+            "Üçünde de takım adı ve verilen istatistiğin tüm sayıları rakamla yer alsın. "
+            "İlkinde takımın performansını, ikincide sayısal bulguyu, üçüncüde seçimin koşulunu öne al. "
+            "Özneleri, cümle kuruluşunu ve yüklemleri değiştir. Maç yerine oyun deme. "
+            "Genel destek ifadeleriyle bitirme. Yalnız verilen verileri yorumla, kesinlik iddia etme. "
+            "Ekleri ve anlamı denetle. Başlık, madde işareti ve numara olmadan üç ayrı satır yaz."
         ),
     )
 
@@ -2073,13 +2077,13 @@ def _write_nvidia_reason(
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
     evidence: dict[str, dict[str, str]], valid_pairs: list[dict[str, Any]],
-    provider: dict[str, Any],
+    provider: dict[str, Any], previous_patterns: list[tuple[str, ...]],
 ) -> list[dict[str, Any]]:
     """Accept only complete, reasoned NIM picks. Never substitute a model candidate."""
     if not isinstance(payload, dict) or set(payload) != {"balanced", "mixed"}:
         raise ValueError("balanced ve mixed seçim listeleri gerekli.")
     used: set[tuple[int, str]] = set()
-    patterns: list[tuple[str, ...]] = []
+    patterns = previous_patterns.copy()
     team_names = {
         name for item in allowed.values() if " – " in item["match"]
         for name in item["match"].split(" – ") if len(name) > 2
@@ -2133,18 +2137,30 @@ def _complete_nvidia_coupons(
                 value = reply.result()
             except MatchAnalysisAIError as exc:
                 raise ValueError(f"{ref} için NVIDIA gerekçe yazamadı. {exc}") from exc
-            try:
-                reason = checked_coupon_reason(value, candidate, facts)
-            except ValueError as exc:
-                raise ValueError(f"{ref}: {exc}") from exc
             other_names = team_names.difference(candidate["match"].split(" – "))
-            if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I) for name in other_names):
-                raise ValueError(f"{ref} gerekçesinde başka bir maçtan takım var.")
-            pattern = reason_pattern(reason, candidate["match"])
-            if repeated_pattern(pattern, patterns):
-                raise ValueError(f"{ref} başka bir seçimin gerekçesini aynı kalıpla tekrarlıyor.")
-            patterns.append(pattern)
-            candidate["ai_reason"] = reason
+            # Choose only verbatim prose from this pick's single writing response.
+            # No repair prompt, local template or replacement selection.
+            issue = "NVIDIA seçim gerekçesi göndermedi."
+            for line in (value or "").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    reason = checked_coupon_reason(line, candidate, facts)
+                except ValueError as exc:
+                    issue = str(exc)
+                    continue
+                if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I) for name in other_names):
+                    issue = "Gerekçede başka bir maçtan takım var."
+                    continue
+                pattern = reason_pattern(reason, candidate["match"])
+                if repeated_pattern(pattern, patterns):
+                    issue = "Gerekçe başka bir seçimi aynı kalıpla tekrarlıyor."
+                    continue
+                patterns.append(pattern)
+                candidate["ai_reason"] = reason
+                break
+            else:
+                raise ValueError(f"{ref}: {issue}")
     return [result["balanced"], result["mixed"]]
 
 
@@ -2164,6 +2180,7 @@ def generate_ai_coupon_variants(
     api_key: str,
     model: str = "gemini-3.8-flash",
     fallback_providers: list[dict[str, Any]] | None = None,
+    reason_history: Callable[[], list[tuple[str, str]]] | None = None,
 ) -> list[dict[str, Any]]:
     """Compose balanced and mixed coupons by interpreting cached commentary."""
     matches = context.get("matches")
@@ -2348,6 +2365,11 @@ def generate_ai_coupon_variants(
                     "bulunamadı. Otomatik tamamlama yapılmadı."
                 )
                 continue
+            # Keep historical text and fixture names out of every provider prompt.
+            previous_patterns = [
+                reason_pattern(reason, fixture) for reason, fixture in (reason_history() if reason_history else [])
+                if reason
+            ]
             offered = {ref for pair in valid_pairs for refs in pair.values() for ref in refs}
             task = (
                 "Maç verileri, İddaa oranları ve model olasılıklarını incele. valid_pairs "
@@ -2414,7 +2436,8 @@ def generate_ai_coupon_variants(
                         for group, codes in (part.split("=") for part in payload["selections"].split("|"))
                     }
                     return _complete_nvidia_coupons(
-                        payload, nim_allowed, requested_legs, selected_model, evidence, valid_pairs, provider_config
+                        payload, nim_allowed, requested_legs, selected_model, evidence, valid_pairs, provider_config,
+                        previous_patterns,
                     )
             except ValueError as exc:
                 if not nvidia:

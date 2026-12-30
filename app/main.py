@@ -77,6 +77,7 @@ from app.components.data import (
     load_iddaa_market_labels,
     load_ai_coupon_learning_summary,
     load_ai_coupon_history,
+    load_recent_coupon_reasons,
     load_ai_coupon_market_keys,
     load_ai_coupon_runs,
     load_recent_team_matches,
@@ -1763,7 +1764,8 @@ def render_auto_coupon(
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
             "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
-            "ayrı bir Türkçe gerekçe yazar. Farklı dayanaklar seçilir, sayılar ve tekrarlanan cümle kalıpları kontrol edilir. "
+            "ayrı bir Türkçe gerekçe yazar. Sayılar ve Türkçe anlatım kontrol edilir. "
+            "Cümle kalıpları son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )
     try:
@@ -1978,7 +1980,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 14,
+                "market_diversity_version": 15,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2037,6 +2039,7 @@ def render_auto_coupon(
                         api_key=google_api_key,
                         model=google_model,
                         fallback_providers=fallback_providers,
+                        reason_history=lambda: load_recent_coupon_reasons(team_names),
                     )
                     st.session_state["ai_coupon_generated_request"] = {
                         "signature": generation_signature,

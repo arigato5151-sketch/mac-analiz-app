@@ -256,10 +256,20 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         hits, games = ratio.split("/")
         facts = {"İncelenen son maç sayısı": games, "Olay": label.removeprefix("Son maçlarda "),
                  "Olayın görüldüğü maç sayısı": hits}
-        question = "Son kaç maçta bu durum görüldü, bunun tercihle bağlantısı ne?"
+        # At the 75% floor partial runs can only be 3/4 or 4/5.
+        frequency = "tamamında" if hits == games else f"{hits}’ünde"
+        question = (
+            "Takımın son maçlarında ne oldu, bu eğilim seçimi nasıl açıklıyor? "
+            f"Takımın adından sonra 'son {games} maçının {frequency}' çekimini kullanabilirsin. "
+            "Maç toplamını tek takımın attığı gol sayısıyla karıştırma."
+        )
     elif "gol beklentisi ve pazar sınırı" in facts:
         expectation = next(v for k, v in facts.items() if k.endswith("beklenen gol"))
-        question = f"{expectation} gol beklentisi hangi eşiğin altında veya üzerinde? İki sayıyı da yaz."
+        question = (
+            f"{expectation} gol beklentisini seçimdeki sınırla karşılaştır. İki sayıyı da yaz. "
+            "Beklentinin takıma mı maçın toplamına mı ait olduğunu açıkça belirt. "
+            "Cümleye maçın adını ve 'maçında' sözcüğünü sıralayarak başlama."
+        )
     elif topic.startswith("iki takım"):
         question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
     elif topic.startswith("çifte şans"):
@@ -286,7 +296,7 @@ def reason_pattern(reason: str, fixture: str) -> tuple[str, ...]:
     teams = [fold(name.strip()) for name in re.split(r"\s+[–—-]\s+", fixture) if name.strip()]
     for team in sorted(teams, key=len, reverse=True):
         text = re.sub(rf"(?<!\w){re.escape(team)}(?!\w)(?:[’']\w+)?", " takımadı ", text)
-    text = re.sub(r"(?:takımadı\s+(?:(?:ile|ve)\s+)?)+", " takımadı ", text)
+    text = re.sub(r"takımadı(?:\s+(?:(?:ile|ve|[–—-])\s+)?takımadı)+", "takımadı", text)
     text = re.sub(r"%?\d+(?:[.,:/–-]\d+)*%?(?:[’']\w+)?", " sayı ", text)
     return tuple(re.findall(r"\w+", text))
 
@@ -297,7 +307,8 @@ def repeated_pattern(pattern: tuple[str, ...], previous: list[tuple[str, ...]]) 
         pattern == other or (
             min(len(pattern), len(other)) >= 7
             and (
-                SequenceMatcher(None, other, pattern, autojunk=False).ratio() >= 0.80
+                pattern[:9] == other[:9]
+                or SequenceMatcher(None, other, pattern, autojunk=False).ratio() >= 0.80
                 or (
                     pattern[:4] == other[:4] and pattern[-1] == other[-1]
                     and SequenceMatcher(None, other[4:-1], pattern[4:-1], autojunk=False).find_longest_match().size >= 4
@@ -319,6 +330,15 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if not turkish_commentary(reason, {"medium": [{"reason": reason, "market": market}]}):
         raise ValueError("Gerekçe Türkçe dil veya futbol terimi kontrolünden geçmedi.")
     text = reason.lower().replace("i̇", "i")
+    if re.search(r"^(?:[-*•#]|[0-9]+[.)]\s)|[.!?]\s+\S", text):
+        raise ValueError("Gerekçe tek bir düz cümle olmalı.")
+    if re.search(
+        r"\b(?:maçta|maçında|karşılaşmada|karşılaşmasında)\s+(?:\d+|üç|dört|beş)['’‘]?[ıiuü]nd[ae]\b"
+        r"|\boyunlarında\b|\bbu tercih doğrudan bu istatistiğe\b"
+        r"|\b(maç|gol|takım|için|ve|bu)\s+\1\b",
+        text,
+    ):
+        raise ValueError("Türkçe anlatım veya maç sayısının çekimi hatalı.")
     if (
         reason == candidate.get("reason")
         or "otomatik tamam" in text

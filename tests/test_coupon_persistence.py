@@ -4,6 +4,19 @@ from app.components import data
 from db.db_client import DatabaseError
 
 
+def test_reason_history_includes_pending_fixtures_in_save_order(monkeypatch):
+    class Db:
+        def select(self, table, **kwargs):
+            assert table == "ai_coupon_selections"
+            assert kwargs["limit"] == 100 and kwargs["order"] == "id.desc"
+            assert kwargs["filters"] == {"ai_reason": "not.is.null"}
+            return [{"ai_reason": "Yeni", "matches": {"home_team_id": 2, "away_team_id": 1}},
+                    {"ai_reason": "Eski", "matches": None}]
+
+    monkeypatch.setattr(data, "get_db", Db)
+    assert data.load_recent_coupon_reasons({1: "A", 2: "B"}) == [("Yeni", "B – A"), ("Eski", "")]
+
+
 def test_saved_odds_are_per_coupon_and_never_use_future_prices():
     runs = [
         {"id": i, "created_at": f"2026-12-27T{h}:00:00+03:00"}
@@ -196,6 +209,7 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
             'Ev sahibinin 2-1 galip gelmesi durumunda en az 3 gol şartı karşılanır.',
         ][side]
 
+    monkeypatch.setattr(main, "load_recent_coupon_reasons", lambda teams: [])
     monkeypatch.setattr(ai_match_analysis, "_write_nvidia_reason", write)
 
     def save(**kwargs):

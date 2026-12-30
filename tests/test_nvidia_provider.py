@@ -83,6 +83,33 @@ def _response(balanced=("C2", "C4"), mixed=("C1", "C3")):
     return {"selections": "balanced=" + ",".join(balanced) + "|mixed=" + ",".join(mixed)}
 
 
+@pytest.mark.parametrize("has_alternative", [True, False])
+def test_history_is_local_and_only_first_response_prose_can_be_saved(monkeypatch, has_alternative):
+    prompts = []
+    alternative = "Modelin Cardiff için öngördüğü 1,10 gol, ev sahibinin gol bulabileceğine işaret ediyor."
+
+    def generate(prompt, **kwargs):
+        prompts.append(prompt)
+        if "Maç" not in prompt:
+            return json.dumps(_response())
+        text = _reason("C" + prompt["Maç"].split()[-1])
+        if prompt["Maç"] == "Maç 2" and has_alternative:
+            return text + "\nCardiff oyunlarında 1,10 gol beklentisi dikkat çekiyor.\n" + alternative
+        return text
+
+    monkeypatch.setattr(ai, "generate_match_analysis", generate)
+    options = dict(api_key="", fallback_providers=[nvidia_provider("test", coupons=True)],
+                   reason_history=lambda: [(_reason("C2").replace("1,10", "1,37"), "Maç 2")])
+    if has_alternative:
+        result = ai.generate_ai_coupon_variants(_quality_context([0.67] * 4), **options)
+        assert result[0]["picks"][0]["ai_reason"] == alternative
+    else:
+        with pytest.raises(ai.MatchAnalysisAIError, match="aynı kalıpla.*Otomatik tamamlama yapılmadı"):
+            ai.generate_ai_coupon_variants(_quality_context([0.67] * 4), **options)
+    assert len(prompts) == 5
+    assert all("1,37" not in str(prompt) for prompt in prompts)
+
+
 @pytest.mark.parametrize("bad", [
     "invalid-json",
     '{"coupons":[]}',
