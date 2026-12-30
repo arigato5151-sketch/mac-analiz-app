@@ -20,7 +20,7 @@ import pandas as pd
 import requests
 
 from app.commentary_language import turkish_commentary, turkish_input_labels
-from app.coupon_evidence import checked_coupon_reason, evidence_angle, reason_pattern, repeated_pattern, writing_plan
+from app.coupon_evidence import checked_coupon_reason, evidence_angle, pair_writing_plans, reason_pattern, repeated_pattern
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL, NVIDIA_REASON_MODEL
@@ -2074,6 +2074,9 @@ def _write_nvidia_reason(
         instructions_override=(
             "Türkçe spor editörüsün. Her JSON alanı 10–24 kelimelik "
             "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
+            "gerekce_1 yayımlanacak ana cümledir. Önce o maçın belirleyici verisini seçimin "
+            "yönüyle ilişkilendir. İlk cümleyi yazmadan önce takım adını, veri sahibini, "
+            "sayıları ve Türkçe ekleri kontrol et. Diğer iki alan bağımsız alternatiflerdir. "
             "Yalnızca verilen istatistiği açıkla, sayıları rakamla ve eksiksiz aktar. "
             "Girdide gerekce_1, gerekce_2 ve gerekce_3 varsa her alan için yalnız o alanın sorusunu "
             "kendi istatistiğiyle yanıtla. Tek soru varsa üç ayrı anlatım kullan. "
@@ -2118,6 +2121,9 @@ def _distinct_reasons(
             return {}
         index = min(remaining, key=lambda i: len(remaining[i]))
         tried = set()
+        best = None
+        best_count = -1
+        upper = sum(any(item[0] == 1 for item in group) for group in remaining.values())
         for rank, reason, pattern in remaining[index]:
             rest = {
                 i: [option for option in choices if not conflict(index, rank, i, option[0], scope)
@@ -2128,10 +2134,17 @@ def _distinct_reasons(
             if not all(rest.values()) or state in tried:
                 continue
             tried.add(state)
+            possible = int(rank == 1) + sum(1 in ranks for ranks in state)
+            if possible <= best_count:
+                continue
             if (solution := assign(rest, scope)) is not None:
                 solution[index] = rank, reason
-                return solution
-        return None
+                count = sum(r == 1 for r, _ in solution.values())
+                if count == upper:
+                    return solution
+                if count > best_count:
+                    best, best_count = solution, count
+        return best
 
     # Longer coupons can have more picks than distinct sources. Keep the
     # wording checks and the match-mean exclusion in every search.
@@ -2191,13 +2204,12 @@ def _complete_nvidia_coupons(
         raise ValueError("Seçimler aynı doğrulanmış kupon çiftine ait olmalı.")
     # Reject incomplete or ineligible pairs before starting any writing calls.
     # Allocate the evidence only among actual picks, not discarded candidates.
-    counts: dict[str, int] = {}
     angles = {}
-    jobs = []
-    for variant, group in refs.items():
-        for ref, candidate in zip(group, result[variant]["picks"]):
-            context, sources = writing_plan(candidate, evidence[ref], counts)
-            jobs.append((ref, candidate, sources, context))
+    picks = [(ref, candidate) for variant, group in refs.items()
+             for ref, candidate in zip(group, result[variant]["picks"])]
+    plans = pair_writing_plans([(candidate, evidence[ref]) for ref, candidate in picks], legs)
+    jobs = [(ref, candidate, sources, context)
+            for (ref, candidate), (context, sources) in zip(picks, plans)]
     with ThreadPoolExecutor(max_workers=4) as pool:
         replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
         for (ref, candidate, sources, brief), reply in zip(jobs, replies):
@@ -2211,8 +2223,6 @@ def _complete_nvidia_coupons(
             issues = []
             choices = []
             for rank, (line, facts) in enumerate(zip(alternatives, sources), 1):
-                if not line.strip():
-                    continue
                 try:
                     reason = checked_coupon_reason(line, candidate, facts)
                 except ValueError as exc:
@@ -2237,10 +2247,17 @@ def _complete_nvidia_coupons(
             if not choices:
                 issue = " ".join(dict.fromkeys(issues)) or "NVIDIA seçim gerekçesi göndermedi."
                 raise ValueError(f"{ref} ({brief['Maç']}, {candidate['market']}): {issue}")
+            # Keep a diagnostic for the current success screen, not the raw drafts.
+            if choices[0][0] != 1:
+                candidate["nvidia_first_issue"] = issues[0]
             options.append(choices)
     chosen = _distinct_reasons(options, angles)
     for index, (_, candidate, _, _) in enumerate(jobs):
         candidate["nvidia_reason_rank"], candidate["ai_reason"] = chosen[index]
+        if chosen[index][0] != 1 and not candidate.get("nvidia_first_issue"):
+            candidate["nvidia_first_issue"] = (
+                "İlk öneri geçerliydi. Kuponlarda veri veya cümle tekrarı olmaması için başka bir öneri seçildi."
+            )
     return [result["balanced"], result["mixed"]]
 
 

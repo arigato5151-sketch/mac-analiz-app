@@ -280,6 +280,8 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                  "Olayın görüldüğü maç sayısı": hits}
         # At the 75% floor partial runs can only be 3/4 or 4/5.
         frequency = "tamamında" if hits == games else f"{hits}’ünde"
+        if hits == games and rule.get("outcome") == "12":
+            frequency = "hiçbirinde"
         question = f"'{facts['Olay']}' verisini 'son {games} maçının {frequency}' ifadesiyle anlat. "
         if rule.get("kind") == "total_goals":
             question += (
@@ -287,7 +289,11 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                 "maçlardaki toplam gol sayısını anlat. Tek takımın attığı gol sayısı değildir."
             )
         elif rule.get("kind") == "double_chance" and rule.get("outcome") == "12":
-            question += "Kaç maçın berabere bitmediğini anlat. Kazananın kim olduğunu varsayma."
+            club = facts["Olay"].removesuffix(" berabere kalmadı")
+            question += (
+                f"Yalnız {club} adını kullan. Bu takımın farklı rakiplerle oynadığı "
+                "maçlardan söz et. Kazananın kim olduğunu varsayma."
+            )
         elif label.endswith(" kazanamadı"):
             club = facts["Olay"].removesuffix(" kazanamadı")
             question += (
@@ -315,9 +321,9 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         )
     elif topic == "beraberlik riski":
         question = (
-            f"{candidate['match']} maçında beraberlik ihtimali {facts[_DRAW]} iken "
-            "bir tarafın kazanması neden daha olası? Takımların adını ve beraberlik yüzdesini yaz. "
-            "Kazanan takımı tahmin etme, ek sayı hesaplama."
+            f"{candidate['match']} için modelin beraberliğe ayırdığı {facts[_DRAW]} payını "
+            "maçtan bir kazanan çıkması açısından yorumla. İki takımın adını kullan. "
+            "Yüzdeyi yalnız beraberlikle ilişkilendir. Kazanan takımı tahmin etme, ek sayı hesaplama."
         )
     elif topic == "karşılıklı gol":
         question = (
@@ -337,7 +343,11 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             "Toplam hesaplama. "
         )
         if rule.get("outcome") == "12":
-            question += "İki galibiyet de beraberlik dışındaki sonuçlardır. Tek bir tarafı seçme."
+            question += (
+                "Her takımın adından hemen sonra kendi galibiyet yüzdesi gelsin. "
+                "Bu iki ihtimalin neden beraberlik dışı bir sonuca işaret ettiğini açıkla. "
+                "Yalnız iki yüzde yaz, kazananı seçme."
+            )
         else:
             question += "Maç henüz başlamadı. Hangi takımın bu iki durumda puan alabileceğini geniş zamanla anlat."
     elif topic.startswith("olası skor"):
@@ -405,7 +415,52 @@ def evidence_angle(source: dict[str, str]) -> str:
         return "scoring"
     if any(k.endswith("galibiyeti") for k in source):
         return "outcomes"
+    if "seçimi destekleyen en olası skor" in source:
+        return "score"
     return ""
+
+
+def pair_writing_plans(picks: list[tuple[dict, dict]], legs: int) -> list[tuple[dict, list[dict]]]:
+    """Allocate the evidence for the first field before any writing call.
+
+    Keep the best assignment per set of angles in each coupon. Two assignments
+    with the same set have the same effect on the other coupon's diversity.
+    """
+    counts = {}
+    plans = [writing_plan(candidate, facts, counts) for candidate, facts in picks]
+
+    def assignments(group):
+        states = {frozenset(): (0, ())}
+        for _, sources in group:
+            following = {}
+            for used, (cost, order) in states.items():
+                for i, source in enumerate(sources):
+                    angle = evidence_angle(source)
+                    if angle in {"goal_mean", "goal_range"} and angle in used:
+                        continue
+                    key = used | {angle} if angle else used
+                    option = (cost + i, order + (i,))
+                    if key not in following or option < following[key]:
+                        following[key] = option
+            states = following
+        return states
+
+    first, second = assignments(plans[:legs]), assignments(plans[legs:])
+    if not first or not second:
+        # The actual wording checks still decide whether a coupon can be saved.
+        return plans
+    _, _, _, indices = min(
+        (-len(a) - len(b), -len(a | b), ca + cb, ia + ib)
+        for a, (ca, ia) in first.items() for b, (cb, ib) in second.items()
+    )
+    for (brief, sources), index in zip(plans, indices):
+        if not index:
+            continue
+        # Move only questions and their evidence, never returned prose or ranks.
+        field = f"gerekce_{index + 1}"
+        brief["gerekce_1"], brief[field] = brief[field], brief["gerekce_1"]
+        sources[0], sources[index] = sources[index], sources[0]
+    return plans
 
 
 def reason_pattern(reason: str, fixture: str) -> tuple[str, ...]:

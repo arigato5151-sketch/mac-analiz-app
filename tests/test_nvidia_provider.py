@@ -121,6 +121,7 @@ def test_history_is_local_and_only_first_response_prose_can_be_saved(monkeypatch
         result = ai.generate_ai_coupon_variants(_quality_context([0.67] * 4), **options)
         assert result[0]["picks"][0]["ai_reason"] == alternative
         assert result[0]["picks"][0]["nvidia_reason_rank"] == 3
+        assert "aynı kalıpla" in result[0]["picks"][0]["nvidia_first_issue"]
     else:
         with pytest.raises(ai.MatchAnalysisAIError, match="aynı kalıpla.*Otomatik tamamlama yapılmadı"):
             ai.generate_ai_coupon_variants(_quality_context([0.67] * 4), **options)
@@ -154,6 +155,16 @@ def test_prefer_distinct_verified_sources_across_both_coupons():
     assert ai._distinct_reasons(options, angles)[2] == (2, "e")
     options[2].pop()
     assert ai._distinct_reasons(options, angles)[2] == (1, "c")
+
+
+def test_maximize_first_fields_without_trading_off_uniqueness():
+    # Taking A immediately forces the other two off their first choices.
+    options = [
+        [(1, "a", ("a",)), (2, "b", ("b",))],
+        [(1, "a", ("a",)), (2, "c", ("c",))],
+        [(1, "c", ("c",)), (2, "d", ("d",))],
+    ]
+    assert ai._distinct_reasons(options) == {0: (2, "b"), 1: (1, "a"), 2: (1, "c")}
 
 
 def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
@@ -192,6 +203,8 @@ def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
     )
     assert len(calls) == 5
     assert [(p["nvidia_reason_rank"], p["ai_reason"]) for p in mixed["picks"]] == [(1, mean), (3, distribution)]
+    assert "karakter" in mixed["picks"][1]["nvidia_first_issue"]
+    assert "nvidia_first_issue" not in mixed["picks"][0]
 
 
 def test_first_reply_can_use_an_earlier_alternative_to_resolve_a_later_collision():
