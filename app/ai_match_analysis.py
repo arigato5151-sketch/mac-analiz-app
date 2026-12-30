@@ -2053,6 +2053,20 @@ def _nvidia_pairs(allowed: dict[str, dict[str, Any]], legs: int) -> list[dict[st
     ]
 
 
+def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, str]:
+    """Constrain the first draft's figures without supplying the prose."""
+    facts = context.get("gerekce_1", context).get("İstatistik", {})
+    if "pattern" not in sentence:
+        return sentence
+    percentages = [p for p in facts.values() if re.fullmatch(r"%\d{1,3},\d", str(p))]
+    if len(facts) == len(percentages) == 2:
+        # The prompt specifies this same ordering. A third (computed)
+        # percentage used to invalidate otherwise sound paired comparisons.
+        gap = r"[^.!?%\r\n]*"
+        return {"type": "string", "pattern": "^" + gap + gap.join(percentages) + gap + r"\.$"}
+    return sentence
+
+
 def _write_nvidia_reason(
     context: dict[str, Any], provider: dict[str, Any],
 ) -> list[str]:
@@ -2063,13 +2077,15 @@ def _write_nvidia_reason(
     # writer at decoding time too, before the independent prose checks.
     if not re.search(r"[.!?]", context.get("Maç", "")):
         sentence["pattern"] = r"^[^.!?\r\n]+\.$"
+    properties = dict.fromkeys(fields, sentence)
+    properties["gerekce_1"] = _first_reason_schema(context, sentence)
     raw = generate_match_analysis(
         context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
         provider=provider["provider"], base_url=provider["base_url"],
         extra_body=provider.get("extra_body"), max_output_tokens=512,
         json_mode=True, strict_json_schema=True,
         response_schema={"type": "object", "required": fields,
-                         "properties": {field: sentence for field in fields}},
+                         "properties": properties},
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
             "Türkçe spor editörüsün. Her JSON alanı 10–24 kelimelik "
