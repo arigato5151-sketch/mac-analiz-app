@@ -312,6 +312,38 @@ def test_three_distinct_angles_for_a_total_with_form_and_distribution():
         checked_coupon_reason("Hibernian – ST Mirren maçında maç toplamı beklenen gol 3,29 ve bu sayı 2,5 üzerinde bir tahmin olarak değerlendirilebilir.", candidate, sources[1])
 
 
+def test_double_chance_forecast_is_not_a_completed_result():
+    candidate = {"market": "1X", "settlement": {"kind": "double_chance", "outcome": "1X"}}
+    facts = {"Aston Villa galibiyeti": "%54,2", "beraberlik": "%21,8"}
+    past = "Aston Villa galibiyeti %54,2 ve beraberlik %21,8, bu iki sonuç da Aston Villa'ya puan getirdi."
+    with pytest.raises(ValueError, match="Oynanmamış"):
+        checked_coupon_reason(past, candidate, facts)
+    valid = "Aston Villa'nın puan alabileceği iki sonuca model galibiyet için %54,2, beraberlik için %21,8 pay veriyor."
+    assert checked_coupon_reason(valid, candidate, facts) == valid
+
+
+def test_btts_needs_a_joint_claim_and_correct_team_percentages():
+    candidate = {"market": "Karşılıklı gol · Var", "match": "Crystal Palace – Bournemouth",
+                 "settlement": {"kind": "btts", "outcome": "yes"}}
+    data = {"Crystal Palace gol atma olasılığı": "%82,4", "Bournemouth gol atma olasılığı": "%77,2",
+            "seçimin gerçekleşme olasılığı": "%63,6"}
+    brief, sources = writing_plan(candidate, data, {})
+    assert [evidence_angle(s) for s in sources] == ["scoring", "joint_scoring", "scoring"]
+    assert "%82,4" not in str(brief["gerekce_2"])
+    comparison = "Crystal Palace'in %82,4 gol atma olasılığı Bournemouth'un %77,2'sinden daha yüksektir."
+    with pytest.raises(ValueError, match="karşılıklı golle"):
+        checked_coupon_reason(comparison, candidate, sources[0])
+    valid = "Crystal Palace için %82,4 ve Bournemouth için %77,2 gol ihtimali karşılıklı gol beklentisini güçlendiriyor."
+    assert checked_coupon_reason(valid, candidate, sources[0]) == valid
+    with pytest.raises(ValueError, match="eşleşmiyor"):
+        swapped = valid.replace("%82,4", "%77,2").replace("Bournemouth için %77,2", "Bournemouth için %82,4")
+        checked_coupon_reason(swapped, candidate, sources[0])
+    joint = "Crystal Palace ile Bournemouth maçında karşılıklı gol ihtimali %63,6 olarak hesaplanıyor."
+    assert checked_coupon_reason(joint, candidate, sources[1]) == joint
+    with pytest.raises(ValueError):
+        checked_coupon_reason(joint.replace("%63,6", "%82,4"), candidate, sources[1])
+
+
 def test_joint_goal_total_is_not_an_individual_scoring_claim():
     candidate = {"market": "2,5 gol üst", "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}
     facts = {"Son maçlarda Celtic maçlarında toplam en az 3 gol oldu": "4/5"}
