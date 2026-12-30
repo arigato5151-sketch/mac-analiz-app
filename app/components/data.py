@@ -324,6 +324,23 @@ def load_ai_coupon_runs(coupon_date: date) -> list[dict[str, Any]]:
     ]
 
 
+def load_recent_coupon_reasons(team_names: dict[int, str]) -> list[tuple[str, str]]:
+    """Read just the last 100 explanations, including pending and future fixtures."""
+    rows = get_db().select(
+        "ai_coupon_selections", columns="ai_reason,matches(home_team_id,away_team_id)",
+        filters={"ai_reason": "not.is.null"}, order="id.desc", limit=100,
+    )
+    history = []
+    for row in rows:
+        match = row.get("matches") or {}
+        fixture = " – ".join(
+            team_names[key] for key in (match.get("home_team_id"), match.get("away_team_id"))
+            if key in team_names
+        )
+        history.append((row["ai_reason"], fixture))
+    return history
+
+
 @st.cache_data(ttl=30, show_spinner=False)
 def load_ai_coupon_history(start_date: date, end_date: date) -> list[dict[str, Any]]:
     """Load saved coupons, selections, and final fixture scores for a date range."""

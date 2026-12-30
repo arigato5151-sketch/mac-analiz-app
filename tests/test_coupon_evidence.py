@@ -178,6 +178,34 @@ def test_names_and_numbers_cannot_disguise_repeated_coupon_text():
     assert not repeated_pattern(different, [first])
 
 
+@pytest.mark.parametrize("phrase", ["Son 5 maçta 4'ünde", "Son 5 maçında 4’ünde", "Son 5 maçta 4’ünde"])
+def test_reject_malformed_game_count_even_when_numbers_match(phrase):
+    facts = {"Son maçlarda Al Taawon maçlarında toplam en fazla 3 gol oldu": "4/5"}
+    candidate = {"market": "3,5 gol alt", "settlement": {"kind": "total_goals", "line": 3.5, "outcome": "alt"}}
+    with pytest.raises(ValueError, match="çekimi"):
+        checked_coupon_reason(f"{phrase} Al Taawon'da 3 gol veya daha az görüldü.", candidate, facts)
+    valid = "Al Taawon'un son 5 maçının 4’ünde toplam gol sayısı 3’ü aşmadı."
+    assert checked_coupon_reason(valid, candidate, facts) == valid
+
+
+def test_history_detects_reworded_goal_and_btts_templates():
+    previous = [
+        reason_pattern("Chelsea maçında 3,11 gol beklentisi 2,5 gol eşiğinin üzerinde.", "Ipswich – Chelsea"),
+        reason_pattern("Dundee United'in %75,7 ve Celtic'in %84,1 gol atma olasılığı, karşılıklı gol seçimini güçlendiriyor.",
+                       "Dundee Utd – Celtic"),
+    ]
+    assert repeated_pattern(reason_pattern(
+        "Al Kholood – Al-Hazm maçında 3,71 gol beklentisi 2,5 eşiğinin üzerinde.", "Al Kholood – Al-Hazm"
+    ), previous)
+    assert repeated_pattern(reason_pattern(
+        "Al-Ettifaq'ın %82,0 ve Al-Fayha'nın %80,0 gol atma olasılığı, karşılıklı gol tercihini güçlü bir şekilde desteklemektedir.",
+        "Al-Ettifaq – Al-Fayha"
+    ), previous)
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason("Son 5 maçta Al Kholood oyunlarında karşılıklı gol görüldü.",
+                              {"market": "Karşılıklı gol · Var"}, {"Son maçlarda iki takım da gol attı": "5/5"})
+
+
 def test_focus_varies_by_measured_form_and_available_statistics():
     counts = {}
     rule = {"kind": "team_goals", "line": 1.5, "outcome": "üst"}
