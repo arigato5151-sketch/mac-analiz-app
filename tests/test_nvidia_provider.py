@@ -128,6 +128,72 @@ def test_history_is_local_and_only_first_response_prose_can_be_saved(monkeypatch
     assert all("1,37" not in str(prompt) for prompt in prompts)
 
 
+def test_same_mean_comparisons_in_mixed_coupon_are_not_distinct_even_when_paraphrased():
+    # The second fixture's first (form) suggestion did not survive validation.
+    # Its second draft shared the first fixture's evidence despite different wording.
+    one = "Crystal Palace ve Bournemouth maçında beklenen toplam gol 3,22 olarak tahmin edilir ve bu rakam 2,5 sınırının üzerinde yer alır."
+    two = "Hibernian – ST Mirren karşılaşmasında maç toplamı beklenen gol 3,29 ve bu sayı 2,5 üzerinde bir tahmin olarak değerlendirilebilir."
+    other = "ST Mirren'ın son 5 maçının 4'ünde toplam en az 3 gol çıktı."
+    options = [
+        [(1, "A", ("a",))], [(1, "B", ("b",))],
+        [(1, one, ai.reason_pattern(one, "Crystal Palace – Bournemouth"))],
+        [(2, two, ai.reason_pattern(two, "Hibernian – ST Mirren"))],
+    ]
+    assert ai._distinct_reasons(options)[3] == (2, two)
+    angles = {(2, 1): "match_mean", (3, 2): "match_mean", (3, 3): "form"}
+    with pytest.raises(ValueError, match="aynı kalıpla"):
+        ai._distinct_reasons(options, angles)
+    options[3].append((3, other, ai.reason_pattern(other, "Hibernian – ST Mirren")))
+    assert ai._distinct_reasons(options, angles)[3] == (3, other)
+
+
+def test_prefer_distinct_verified_sources_across_both_coupons():
+    options = [[(1, letter, (letter,))] for letter in "abcd"]
+    options[2].append((2, "e", ("e",)))
+    angles = {(0, 1): "match_mean", (2, 1): "match_mean", (2, 2): "goal_range"}
+    assert ai._distinct_reasons(options, angles)[2] == (2, "e")
+    options[2].pop()
+    assert ai._distinct_reasons(options, angles)[2] == (1, "c")
+
+
+def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
+    context = _quality_context([0.624, 0.671, 0.639, 0.624])
+    fixtures = ("Crystal Palace – Bournemouth", "Hibernian – ST Mirren")
+    for i in (0, 2):
+        match = context["matches"][i]
+        match["match"] = fixtures[i // 2]
+        club = "Crystal Palace" if not i else "ST Mirren"
+        match["markets"][0].update(
+            market="2,5 gol üst",
+            settlement={"kind": "total_goals", "outcome": "üst", "line": 2.5},
+            evidence={"Maç toplamı beklenen gol": "3,22" if not i else "3,29",
+                      "seçimin gerçekleşme olasılığı": "%62,4" if not i else "%63,9",
+                      f"Son maçlarda {club} maçlarında toplam en az 3 gol oldu": "4/5"},
+        )
+    mean = "Crystal Palace ile Bournemouth için toplam gol beklentisi 3,22 ile 2,5 sınırının üzerinde."
+    distribution = "Model, Hibernian ile ST Mirren maçında toplam en az 3 gol çıkmasına %63,9 şans veriyor."
+    calls = []
+
+    def respond(prompt, **kwargs):
+        calls.append(prompt)
+        if "Maç" not in prompt:
+            return json.dumps(_response())
+        if prompt["Maç"] == fixtures[0]:
+            return _writer_response(mean)
+        if prompt["Maç"] == fixtures[1]:
+            return json.dumps({"gerekce_1": "Veri yok.",
+                               "gerekce_2": "Hibernian – ST Mirren için öngörülen 3,29 gol, 2,5 eşiğini aşıyor.",
+                               "gerekce_3": distribution})
+        return _writer_response(_reason("C" + prompt["Maç"].split()[-1]))
+
+    monkeypatch.setattr(ai, "generate_match_analysis", respond)
+    _, mixed = ai.generate_ai_coupon_variants(
+        context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
+    )
+    assert len(calls) == 5
+    assert [(p["nvidia_reason_rank"], p["ai_reason"]) for p in mixed["picks"]] == [(1, mean), (3, distribution)]
+
+
 def test_first_reply_can_use_an_earlier_alternative_to_resolve_a_later_collision():
     # The first available A would block one of the other picks. No new
     # writing requests or locally generated sentences are needed.
