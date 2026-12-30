@@ -206,6 +206,28 @@ def test_history_detects_reworded_goal_and_btts_templates():
                               {"market": "Karşılıklı gol · Var"}, {"Son maçlarda iki takım da gol attı": "5/5"})
 
 
+def test_total_goals_cannot_be_attributed_to_one_club():
+    facts = {"Son maçlarda Motherwell maçlarında toplam en fazla 3 gol oldu": "5/5"}
+    candidate = {"market": "3,5 gol alt", "settlement": {"kind": "total_goals", "line": 3.5, "outcome": "alt"}}
+    with pytest.raises(ValueError, match="tek takım"):
+        checked_coupon_reason("Motherwell son 5 maçının tamamında attığı gol sayısı 3 veya daha az kaldı.",
+                              candidate, facts)
+    valid = "Motherwell'in son 5 maçının tamamında toplam gol sayısı 3’ü aşmadı."
+    assert checked_coupon_reason(valid, candidate, facts) == valid
+
+
+def test_double_chance_needs_both_figures_and_the_right_direction_of_inference():
+    facts = {"beraberlik": "%26,7", "Motherwell galibiyeti": "%33,3"}
+    candidate = {"market": "X2", "settlement": {"kind": "double_chance", "outcome": "X2"}}
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason("X2 seçimi, Motherwell galibiyet olasılığının %33,3 ve beraberlik ihtimalinin "
+                              "%26,7 olarak değerlendirilmesini desteklemektedir.", candidate, facts)
+    with pytest.raises(ValueError, match="yüzdeleriyle"):
+        checked_coupon_reason("Motherwell'in %33,3 galibiyet olasılığı puan alma şansına işaret ediyor.", candidate, facts)
+    valid = "Motherwell'in %33,3 galibiyet şansına %26,7 beraberlik olasılığı da ekleniyor."
+    assert checked_coupon_reason(valid, candidate, facts) == valid
+
+
 def test_focus_varies_by_measured_form_and_available_statistics():
     counts = {}
     rule = {"kind": "team_goals", "line": 1.5, "outcome": "üst"}
