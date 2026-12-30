@@ -139,7 +139,8 @@ def _figures(text: str) -> set[str]:
     text = re.sub(r"\byüzde\s+(?=\d)", "%", text, flags=re.I)
     # "son 5 maçın 4'ünde" is the same statistic as 4/5.
     text = re.sub(
-        r"\b(?:son\s+)?(\d+)\s+maç(?:ın|ta|tan|ında|ının|ından)\s+(\d+)(?=[’'‘]|\s+(?:tanes|kez))",
+        r"\b(?:son\s+)?(\d+)\s+(?:maç(?:ın|ta|tan|ında|ının|ından)|karşılaşma(?:nın|sının|da|dan))"
+        r"\s+(\d+)(?=[’'‘]|\s+(?:tanes|kez))",
         r"\2/\1", text, flags=re.I,
     )
     text = re.sub(
@@ -260,7 +261,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                  "Olayın görüldüğü maç sayısı": hits}
         # At the 75% floor partial runs can only be 3/4 or 4/5.
         frequency = "tamamında" if hits == games else f"{hits}’ünde"
-        question = f"Sonuçları 'son {games} maçının {frequency}' çekimiyle açıkla. "
+        question = f"Her cümlede 'son {games} maçının {frequency}' ifadesini rakamla kullan. "
         if rule.get("kind") == "total_goals":
             question += "İki takımın gollerini birlikte sayıyoruz. Her cümlede 'toplam' sözcüğüyle maçtaki gol sayısını anlat."
         elif label.endswith(" kazanamadı"):
@@ -279,18 +280,18 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         question = (
             f"{subject} için gol beklentisini sınırla karşılaştır. Her cümlede {expectation} ve {line} "
             f"sayılarının ikisini de rakamla yaz. Beklentinin sınırın {direction} kaldığını belirt. "
-            "Maç toplamı söz konusuysa iki takımın da adını yaz."
+            "Maç toplamı söz konusuysa iki takımın da adını yaz. "
+            "Bir cümlede kıyaslamayı başa al, diğerinde iki sayıyı farklı fiillerle bağla."
         )
     elif topic.startswith("iki takım"):
         question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
     elif topic.startswith("çifte şans"):
         question = (
-            "Takımın puan alabileceği iki sonucu ayrı yüzdeleriyle anlat. "
-            "Takım adını galibiyet yüzdesiyle birlikte yaz, beraberlik yüzdesini de açıkça belirt. "
-            "Seçim adını tekrar etme."
+            "Galibiyetin ve beraberliğin modeldeki olasılıklarını ayrı yüzdeleriyle açıkla. "
+            "Puanı takım alır. Her iki olasılığı da doğru sonuca ve takım adına bağla."
         )
         if rule.get("outcome") == "12":
-            question = "İki galibiyet olasılığı beraberlik dışındaki seçimi nasıl destekliyor?"
+            question = "İki takımın galibiyet olasılıklarını adları ve yüzdeleriyle karşılaştır. Hangi taraf daha önde?"
     elif topic.startswith("olası skor"):
         question = (f"Her cümlede {facts['seçimi destekleyen en olası skor']} skorunu rakamla yaz. "
                     "Bu skorun seçimle nasıl örtüştüğünü koşullu anlat.")
@@ -320,6 +321,7 @@ def repeated_pattern(pattern: tuple[str, ...], previous: list[tuple[str, ...]]) 
             min(len(pattern), len(other)) >= 7
             and (
                 pattern[:9] == other[:9]
+                or (pattern[-4:] == other[-4:] and pattern[-1] not in {"sayı", "takımadı"})
                 or SequenceMatcher(None, other, pattern, autojunk=False).ratio() >= 0.80
                 or (
                     pattern[:4] == other[:4] and pattern[-1] == other[-1]
@@ -346,7 +348,8 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         raise ValueError("Gerekçe tek bir düz cümle olmalı.")
     if re.search(
         r"\b(?:maçta|maçında|karşılaşmada|karşılaşmasında)\s+(?:\d+|üç|dört|beş)['’‘]?[ıiuü]nd[ae]\b"
-        r"|\boyun\w*\b|\bbu tercih doğrudan bu istatistiğe\b"
+        r"|\boyun(?:u|un|unda|larında|lar|dan|da)?\b|\bbu tercih doğrudan bu istatistiğe\b"
+        r"|\b(?:galibiyet[iı]?|beraberlik)\b[^.!?]*\boranında puan (?:al|kazan)"
         r"|\b(?:seçimi|tercihi)\b.*\b(?:olasılığ|ihtimal|değerlendirilme)\w*.*\bdestekle"
         r"|\b(maç|gol|takım|için|ve|bu)\s+\1\b",
         text,

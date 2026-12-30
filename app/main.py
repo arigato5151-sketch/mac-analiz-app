@@ -1766,7 +1766,7 @@ def render_auto_coupon(
             "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
             "üç ayrı Türkçe cümle önerir. Öncelik maç verilerine ve gol beklentisine verilir. "
             "Takım adı, sayılar ve anlatım denetiminden geçen bir cümle kaydedilir. "
-            "Cümle kalıpları son 100 kayıtlı gerekçeyle karşılaştırılır. "
+            "Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )
     try:
@@ -1981,7 +1981,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 19,
+                "market_diversity_version": 20,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
