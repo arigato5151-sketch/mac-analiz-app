@@ -140,7 +140,7 @@ def test_same_mean_comparisons_in_mixed_coupon_are_not_distinct_even_when_paraph
         [(2, two, ai.reason_pattern(two, "Hibernian – ST Mirren"))],
     ]
     assert ai._distinct_reasons(options)[3] == (2, two)
-    angles = {(2, 1): "match_mean", (3, 2): "match_mean", (3, 3): "form"}
+    angles = {(2, 1): "goal_mean", (3, 2): "goal_mean", (3, 3): "form"}
     with pytest.raises(ValueError, match="aynı kalıpla"):
         ai._distinct_reasons(options, angles)
     options[3].append((3, other, ai.reason_pattern(other, "Hibernian – ST Mirren")))
@@ -150,7 +150,7 @@ def test_same_mean_comparisons_in_mixed_coupon_are_not_distinct_even_when_paraph
 def test_prefer_distinct_verified_sources_across_both_coupons():
     options = [[(1, letter, (letter,))] for letter in "abcd"]
     options[2].append((2, "e", ("e",)))
-    angles = {(0, 1): "match_mean", (2, 1): "match_mean", (2, 2): "goal_range"}
+    angles = {(0, 1): "goal_mean", (2, 1): "goal_mean", (2, 2): "goal_range"}
     assert ai._distinct_reasons(options, angles)[2] == (2, "e")
     options[2].pop()
     assert ai._distinct_reasons(options, angles)[2] == (1, "c")

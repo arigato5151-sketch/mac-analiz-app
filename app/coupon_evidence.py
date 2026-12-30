@@ -11,6 +11,7 @@ from app.coupon_results import settle_coupon_selection
 
 
 _BOTH_SCORE = "iki takımın da gol atma olasılığı"
+_DRAW = "maçın berabere bitme olasılığı"
 
 
 def _number(value: float, digits: int = 1) -> str:
@@ -102,6 +103,8 @@ def coupon_evidence(
             mean = sum(row[idx] * row[0] for row in support + risk)
             facts[f"{name} beklenen gol"] = _number(mean, 2)
     elif kind == "double_chance":
+        if rule["outcome"] == "12":
+            facts[_DRAW] = f"%{_number(100 * sum(p for p, _, _ in risk))}"
         labels = (f"{home} galibiyeti", "beraberlik", f"{away} galibiyeti")
         for code, label in zip("1X2", labels):
             if code in rule["outcome"]:
@@ -310,11 +313,16 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             f"Takım adlarını, {expectation} değerini ve '{line} sınırının {direction}' ifadesini kullan. "
             "İstatistik başlığını kopyalama. Tahmini tek bir yüklemle anlat."
         )
+    elif topic == "beraberlik riski":
+        question = (
+            f"{candidate['match']} maçında beraberlik ihtimali {facts[_DRAW]} iken "
+            "bir tarafın kazanması neden daha olası? Takımların adını ve beraberlik yüzdesini yaz. "
+            "Kazanan takımı tahmin etme, ek sayı hesaplama."
+        )
     elif topic == "karşılıklı gol":
         question = (
-            f"{candidate['match']} maçında iki takımın da gol bulma ihtimalini {facts[_BOTH_SCORE]} "
-            "olarak yorumla. İki takımın adını ve 'karşılıklı gol' ifadesini kullan. "
-            "Bu yüzde iki takımın birlikte gol bulma olasılığıdır."
+            f"{candidate['match']} maçında karşılıklı gol ihtimalini {facts[_BOTH_SCORE]} "
+            "olarak yorumla. İki takımın adını yaz. Terimi tanımlama. Yüzdeye ek getirme."
         )
     elif topic.startswith("iki takım"):
         question = (
@@ -368,6 +376,8 @@ def writing_plan(
     if (rule and rule.get("kind") == "btts" and rule.get("outcome") == "yes"
             and "seçimin gerçekleşme olasılığı" in remaining):
         topics.append(("karşılıklı gol", {_BOTH_SCORE: remaining["seçimin gerçekleşme olasılığı"]}))
+    if rule and rule.get("kind") == "double_chance" and rule.get("outcome") == "12" and _DRAW in remaining:
+        topics.append(("beraberlik riski", {_DRAW: remaining[_DRAW]}))
     if len(topics) == 1:
         return brief, [primary] * 3
     if len(topics) == 2:
@@ -381,10 +391,10 @@ def writing_plan(
 
 def evidence_angle(source: dict[str, str]) -> str:
     """Classify the verified fact used by one reply, independently of wording."""
-    if "Maç toplamı beklenen gol" in source:
-        return "match_mean"
-    if "gol beklentisi ve pazar sınırı" in source:
-        return "team_mean"
+    if "gol beklentisi ve pazar sınırı" in source or "Maç toplamı beklenen gol" in source:
+        return "goal_mean"
+    if _DRAW in source:
+        return "draw_risk"
     if any(k.startswith(("toplam en fazla ", "toplam en az ")) for k in source):
         return "goal_range"
     if any(k.startswith("Son maçlarda ") for k in source):
@@ -466,6 +476,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         r"|\b(?:seçimi|tercihi)\b.*\b(?:olasılığ|ihtimal|değerlendirilme)\w*.*\bdestekle"
         r"|\bmaç toplamı beklenen gol\b|\b\d+,\d+\s+(?:üzerinde|altında)\s+bir tahmin\b"
         r"|\bbeklenen toplam gol\b[^.!?]*\bolarak tahmin edilir\b"
+        r"|\b(?:ifadesiyle ifade|bu yüzde|bu oran) (?:edil\w*|karşılıklı gol ifadesi\w*)\b"
         r"|\b(maç|gol|takım|için|ve|bu)\s+\1\b",
         text,
     ):
@@ -554,6 +565,11 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                 if not aligned or not re.search(below if under else above, comparison):
                     raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
     if rule.get("kind") == "double_chance":
+        if _DRAW in facts and len(facts) == 1:
+            if not re.search(r"\b(?:beraberlik|berabere)", text) or not re.search(
+                r"\b(?:kazan\w*|galibiyet\w*|kazanan\w*|berabere bitme[yz]\w*|eşitliğin bozul\w*)\b", text
+            ):
+                raise ValueError("Beraberlik riski ve kazanan çıkması birlikte açıklanmalı.")
         for label in facts:
             if label.startswith("Son maçlarda ") and label.endswith(" berabere kalmadı"):
                 club = label.removeprefix("Son maçlarda ").removesuffix(" berabere kalmadı")
