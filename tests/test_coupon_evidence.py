@@ -4,6 +4,7 @@ import pytest
 
 from app.coupon_evidence import (
     checked_coupon_reason, coupon_evidence, nvidia_match_facts, reason_pattern, repeated_pattern, writing_focus,
+    writing_plan,
 )
 from app.coupon_results import describe_coupon_market
 
@@ -236,6 +237,43 @@ def test_matching_endings_with_different_subjects():
     later = reason_pattern("Nottingham Forest'in 1,18 beklenen golü Newcastle karşılaşmasında 1,5 sınırının altında kalıyor.",
                            "Newcastle – Nottingham Forest")
     assert repeated_pattern(later, [earlier])
+
+
+def test_no_draw_fields_are_validated_against_their_own_evidence():
+    candidate = {"match": "Estoril – Alverca", "market": "12",
+                 "settlement": {"kind": "double_chance", "outcome": "12"}}
+    probabilities = {"Estoril galibiyeti": "%27,3", "Alverca galibiyeti": "%48,4"}
+    form = {"Son maçlarda Estoril berabere kalmadı": "4/5"}
+    counts = {}
+    brief, sources = writing_plan(candidate, probabilities | form, counts)
+    assert sources == [probabilities, form, probabilities]
+    assert sum(counts.values()) == 1
+    for key in ("gerekce_1", "gerekce_3"):
+        assert all(p in brief[key]["Soru"] for p in probabilities.values())
+    assert "4’ünde" in brief["gerekce_2"]["Soru"]
+    reason = "Estoril'in galibiyet şansı %27,3, Alverca'nın ise %48,4 olarak hesaplanıyor."
+    assert checked_coupon_reason(reason, candidate, sources[0]) == reason
+    with pytest.raises(ValueError, match="eşleşmiyor"):
+        checked_coupon_reason(reason.replace("Estoril", "x").replace("Alverca", "Estoril").replace("x", "Alverca"),
+                              candidate, sources[0])
+    with pytest.raises(ValueError, match="Eksik değerler: %48,4"):
+        checked_coupon_reason("Estoril'in galibiyet şansı %27,3 iken Alverca daha önde.", candidate, sources[0])
+    for sample in ("5 maçının 4’ünde", "beş maçının dördünde", "5 karşılaşmasının 4'ünde"):
+        text = f"Estoril son {sample} berabere kalmadı."
+        assert checked_coupon_reason(text, candidate, sources[1]) == text
+        with pytest.raises(ValueError):
+            checked_coupon_reason(text, candidate, sources[0])
+        with pytest.raises(ValueError):
+            checked_coupon_reason(text.replace("kalmadı", "kaldı"), candidate, sources[1])
+
+
+def test_alternate_measured_evidence_does_not_add_speculative_scores():
+    candidate = {"match": "Fulham – Arsenal", "market": "3,5 gol alt",
+                 "settlement": {"kind": "total_goals", "outcome": "alt", "line": 3.5}}
+    evidence = {"Maç toplamı beklenen gol": "3,05", "seçimi destekleyen en olası skor": "1-1"}
+    brief, sources = writing_plan(candidate, evidence, {})
+    assert sources[0] == sources[1] == sources[2]
+    assert "1-1" not in str(brief)
 
 
 def test_focus_varies_by_measured_form_and_available_statistics():

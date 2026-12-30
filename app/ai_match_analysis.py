@@ -20,7 +20,7 @@ import pandas as pd
 import requests
 
 from app.commentary_language import turkish_commentary, turkish_input_labels
-from app.coupon_evidence import checked_coupon_reason, reason_pattern, repeated_pattern, writing_brief, writing_focus
+from app.coupon_evidence import checked_coupon_reason, reason_pattern, repeated_pattern, writing_plan
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL, NVIDIA_REASON_MODEL
@@ -2067,10 +2067,13 @@ def _write_nvidia_reason(
                          "properties": {field: {"type": "string"} for field in fields}},
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
-            "Türkçe spor editörüsün. Soruyu üç farklı biçimde yanıtla. Her JSON alanı 10–20 kelimelik "
+            "Türkçe spor editörüsün. Her JSON alanı 10–24 kelimelik "
             "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
             "Yalnızca verilen istatistiği açıkla, sayıları rakamla ve eksiksiz aktar. "
-            "gerekce_1, gerekce_2 ve gerekce_3 aynı veriyi farklı söz dizimleriyle yorumlayan üç tam cümledir. "
+            "Girdide gerekce_1, gerekce_2 ve gerekce_3 varsa her alan için yalnız o alanın sorusunu "
+            "kendi istatistiğiyle yanıtla. Tek soru varsa üç ayrı anlatım kullan. "
+            "Her alan tek başına okunacak. Sayıları alanlar arasında paylaştırma. "
+            "İlk cümlede takım adını, sonuncuda sayısal bulguyu öne al. "
             "Doğal, yalın Türkçe kullan. Yüklemleri değiştir. İstatistikten sonuca git. "
             "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
             "Başlık, madde işareti ve sıra numarası kullanma."
@@ -2084,6 +2087,35 @@ def _write_nvidia_reason(
     return [payload[field] for field in fields]
 
 
+def _distinct_reasons(options: list[list[tuple[int, str, tuple[str, ...]]]]) -> dict[int, tuple[int, str]]:
+    """Find a compatible set within the first replies, never rerolling a pick."""
+    # There are at most three alternatives per pick. Resolve the most
+    # constrained pick first, then prune conflicts before exploring a branch.
+    def assign(remaining):
+        if not remaining:
+            return {}
+        index = min(remaining, key=lambda i: len(remaining[i]))
+        tried = set()
+        for rank, reason, pattern in remaining[index]:
+            rest = {
+                i: [option for option in choices if not repeated_pattern(option[2], [pattern])]
+                for i, choices in remaining.items() if i != index
+            }
+            state = tuple(tuple(item[0] for item in choices) for choices in rest.values())
+            if not all(rest.values()) or state in tried:
+                continue
+            tried.add(state)
+            if (solution := assign(rest)) is not None:
+                solution[index] = rank, reason
+                return solution
+        return None
+
+    selected = assign(dict(enumerate(options)))
+    if selected is None:
+        raise ValueError("Gerekçeler aynı kalıpla tekrarlanıyor. Benzersiz bir grup bulunamadı.")
+    return selected
+
+
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
     evidence: dict[str, dict[str, str]], valid_pairs: list[dict[str, Any]],
@@ -2093,7 +2125,7 @@ def _complete_nvidia_coupons(
     if not isinstance(payload, dict) or set(payload) != {"balanced", "mixed"}:
         raise ValueError("balanced ve mixed seçim listeleri gerekli.")
     used: set[tuple[int, str]] = set()
-    patterns = previous_patterns.copy()
+    options = []
     team_names = {
         name for item in allowed.values() if " – " in item["match"]
         for name in item["match"].split(" – ") if len(name) > 2
@@ -2137,12 +2169,11 @@ def _complete_nvidia_coupons(
     jobs = []
     for variant, group in refs.items():
         for ref, candidate in zip(group, result[variant]["picks"]):
-            topic, facts = writing_focus(evidence[ref], candidate["settlement"], counts)
-            context = writing_brief(candidate, topic, facts)
-            jobs.append((ref, candidate, facts, context))
+            context, sources = writing_plan(candidate, evidence[ref], counts)
+            jobs.append((ref, candidate, sources, context))
     with ThreadPoolExecutor(max_workers=4) as pool:
         replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
-        for (ref, candidate, facts, brief), reply in zip(jobs, replies):
+        for (ref, candidate, sources, brief), reply in zip(jobs, replies):
             try:
                 alternatives = reply.result()
             except (MatchAnalysisAIError, ValueError) as exc:
@@ -2151,7 +2182,8 @@ def _complete_nvidia_coupons(
             # Choose only verbatim prose from this pick's single writing response.
             # No repair prompt, local template or replacement selection.
             issues = []
-            for line in alternatives:
+            choices = []
+            for rank, (line, facts) in enumerate(zip(alternatives, sources), 1):
                 if not line.strip():
                     continue
                 try:
@@ -2169,15 +2201,18 @@ def _complete_nvidia_coupons(
                     issues.append("Gerekçede başka bir maçtan takım var.")
                     continue
                 pattern = reason_pattern(reason, candidate["match"])
-                if repeated_pattern(pattern, patterns):
+                if repeated_pattern(pattern, previous_patterns):
                     issues.append("Gerekçe başka bir seçimi aynı kalıpla tekrarlıyor.")
                     continue
-                patterns.append(pattern)
-                candidate["ai_reason"] = reason
-                break
-            else:
+                if not any(pattern == item[2] for item in choices):
+                    choices.append((rank, reason, pattern))
+            if not choices:
                 issue = " ".join(dict.fromkeys(issues)) or "NVIDIA seçim gerekçesi göndermedi."
                 raise ValueError(f"{ref} ({brief['Maç']}, {candidate['market']}): {issue}")
+            options.append(choices)
+    chosen = _distinct_reasons(options)
+    for index, (_, candidate, _, _) in enumerate(jobs):
+        candidate["nvidia_reason_rank"], candidate["ai_reason"] = chosen[index]
     return [result["balanced"], result["mixed"]]
 
 
