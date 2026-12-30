@@ -179,6 +179,33 @@ def test_first_percentage_schema_preserves_order_and_prevents_extra_totals():
     assert ai._first_reason_schema({"İstatistik": {"Son maçlarda": "4/5"}}, sentence) == sentence
 
 
+def test_complete_series_first_draft_requires_correct_genitive():
+    facts = {"Olay": "Al-Fayha maçlarında toplam en az 2 gol",
+             "İncelenen son maç sayısı": "5", "Olayın görüldüğü maç sayısı": "5"}
+    sentence = {"type": "string", "pattern": r"^[^.!?\r\n]+\.$"}
+    schema = ai._first_reason_schema({"gerekce_1": {"İstatistik": facts}}, sentence)
+    line = "Al-Fayha'nın son 5 maçının tamamında toplam en az 2 gol oldu."
+    assert re.fullmatch(schema["pattern"], line)
+    assert not re.fullmatch(schema["pattern"], line.replace("maçının tamamında", "maçında her birinde"))
+    facts["Olayın görüldüğü maç sayısı"] = "4"
+    assert ai._first_reason_schema({"İstatistik": facts}, sentence) == sentence
+
+
+def test_goal_range_first_draft_leads_with_the_exact_probability():
+    schema = ai._first_reason_schema(
+        {"gerekce_1": {"İstatistik": {"toplam en az 2 gol": "%77,6"}}},
+        {"type": "string", "pattern": r"^[^.!?\r\n]+\.$"},
+    )
+    line = "%77,6 olasılıkla Estoril ile Alverca maçında toplam en az 2 gol bekleniyor."
+    assert re.fullmatch(schema["pattern"], line)
+    assert not re.fullmatch(schema["pattern"], line.replace("%77,6", "%78,6"))
+    assert not re.fullmatch(schema["pattern"], "Model, " + line)
+    assert not ai.repeated_pattern(ai.reason_pattern(line, "Estoril – Alverca"), [
+        ai.reason_pattern("Model, Fulham – Arsenal maçında toplam en az 2 gol olma olasılığını %80,9 olarak sunar.",
+                          "Fulham – Arsenal")
+    ])
+
+
 def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
     context = _quality_context([0.624, 0.671, 0.639, 0.624])
     fixtures = ("Crystal Palace – Bournemouth", "Hibernian – ST Mirren")
@@ -221,6 +248,9 @@ def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
     assert [(p["nvidia_reason_rank"], p["ai_reason"]) for p in mixed["picks"]] == [(3, mean), (3, distribution)]
     assert "karakter" in mixed["picks"][1]["nvidia_first_issue"]
     assert "Gol aralığı" in mixed["picks"][0]["nvidia_first_issue"]
+    assert not any(p["nvidia_first_valid"] for p in mixed["picks"])
+    assert all(len(p["nvidia_skipped"]) == 2 for p in mixed["picks"])
+    assert "Geçerliydi" in mixed["picks"][1]["nvidia_skipped"][1]
 
 
 def test_first_reply_can_use_an_earlier_alternative_to_resolve_a_later_collision():

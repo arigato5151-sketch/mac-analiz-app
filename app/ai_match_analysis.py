@@ -2058,7 +2058,18 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
     facts = context.get("gerekce_1", context).get("İstatistik", {})
     if "pattern" not in sentence:
         return sentence
+    size = facts.get("İncelenen son maç sayısı")
+    if (size in ("3", "4", "5") and size == facts.get("Olayın görüldüğü maç sayısı")
+            and (" maçlarında toplam " in facts.get("Olay", "") or facts.get("Olay", "").endswith(" berabere kalmadı"))):
+        # Require the genitive case for a complete series. The club, event
+        # and sentence itself still come from the writer.
+        return {"type": "string", "pattern": (
+            r"^[^.!?\r\n]+ " + size + r" maçının tamamında [^.!?\r\n]+\.$"
+        )}
     percentages = [p for p in facts.values() if re.fullmatch(r"%\d{1,3},\d", str(p))]
+    if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
+        # Lead with the measured probability, leaving the phrasing to NIM.
+        return {"type": "string", "pattern": "^" + percentages[0] + r"[^.!?%\r\n]+\.$"}
     if len(facts) == len(percentages) == 2:
         # The prompt specifies this same ordering. A third (computed)
         # percentage used to invalidate otherwise sound paired comparisons.
@@ -2088,7 +2099,7 @@ def _write_nvidia_reason(
                          "properties": properties},
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
-            "Türkçe spor editörüsün. Her JSON alanı 10–24 kelimelik "
+            "Türkçe spor editörüsün. Her JSON alanı en az 35 karakter, 10–24 kelimelik "
             "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
             "gerekce_1 yayımlanacak ana cümledir. Önce o maçın belirleyici verisini seçimin "
             "yönüyle ilişkilendir. İlk cümleyi yazmadan önce takım adını, veri sahibini, "
@@ -2236,44 +2247,49 @@ def _complete_nvidia_coupons(
             other_names = team_names.difference(candidate["match"].split(" – "))
             # Choose only verbatim prose from this pick's single writing response.
             # No repair prompt, local template or replacement selection.
-            issues = []
+            issues = {}
             choices = []
             for rank, (line, facts) in enumerate(zip(alternatives, sources), 1):
                 try:
                     reason = checked_coupon_reason(line, candidate, facts)
                 except ValueError as exc:
-                    issues.append(str(exc))
+                    issues[rank] = str(exc)
                     continue
                 if candidate["settlement"] and " – " in candidate["match"] and not any(
                     re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I)
                     for name in candidate["match"].split(" – ")
                 ):
-                    issues.append("Gerekçede maçtaki takımlardan birinin adı bulunmalı.")
+                    issues[rank] = "Gerekçede maçtaki takımlardan birinin adı bulunmalı."
                     continue
                 if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I) for name in other_names):
-                    issues.append("Gerekçede başka bir maçtan takım var.")
+                    issues[rank] = "Gerekçede başka bir maçtan takım var."
                     continue
                 pattern = reason_pattern(reason, candidate["match"])
                 if repeated_pattern(pattern, previous_patterns):
-                    issues.append("Gerekçe başka bir seçimi aynı kalıpla tekrarlıyor.")
+                    issues[rank] = "Gerekçe geçmişteki bir seçimi aynı kalıpla tekrarlıyor."
                     continue
                 if not any(pattern == item[2] for item in choices):
                     angles[len(options), rank] = evidence_angle(facts)
                     choices.append((rank, reason, pattern))
+                else:
+                    issues[rank] = "Aynı yanıttaki önceki öneriyi tekrarlıyor."
             if not choices:
-                issue = " ".join(f"{n}. öneri: {why}" for n, why in enumerate(issues, 1)) or "NVIDIA seçim gerekçesi göndermedi."
+                issue = " ".join(f"{n}. öneri: {why}" for n, why in issues.items()) or "NVIDIA seçim gerekçesi göndermedi."
                 raise ValueError(f"{ref} ({brief['Maç']}, {candidate['market']}): {issue}")
-            # Keep a diagnostic for the current success screen, not the raw drafts.
-            if choices[0][0] != 1:
-                candidate["nvidia_first_issue"] = issues[0]
+            candidate["nvidia_draft_issues"] = issues
             options.append(choices)
     chosen = _distinct_reasons(options, angles)
     for index, (_, candidate, _, _) in enumerate(jobs):
         candidate["nvidia_reason_rank"], candidate["ai_reason"] = chosen[index]
-        if chosen[index][0] != 1 and not candidate.get("nvidia_first_issue"):
-            candidate["nvidia_first_issue"] = (
-                "İlk öneri geçerliydi. Kuponlarda veri veya cümle tekrarı olmaması için başka bir öneri seçildi."
-            )
+        # Do not count a valid draft displaced by a different pick as invalid.
+        issues = candidate.pop("nvidia_draft_issues")
+        candidate["nvidia_first_valid"] = 1 not in issues
+        if chosen[index][0] != 1:
+            candidate["nvidia_skipped"] = [
+                issues.get(n, "Geçerliydi, kuponlarda veri veya cümle tekrarını önlemek için kullanılmadı.")
+                for n in range(1, chosen[index][0])
+            ]
+            candidate["nvidia_first_issue"] = candidate["nvidia_skipped"][0]
     return [result["balanced"], result["mixed"]]
 
 

@@ -372,10 +372,31 @@ def test_no_draw_can_be_explained_from_the_draw_mass_without_picking_a_side():
     risk = next(s for s in sources if evidence_angle(s) == "draw_risk")
     probability = next(iter(risk.values()))
     assert float(probability[1:].replace(",", ".")) + float(data["seçimin gerçekleşme olasılığı"][1:].replace(",", ".")) == 100
-    valid = f"QPR ile Swansea maçında beraberlik ihtimali {probability} olduğundan bir tarafın kazanması daha olası."
+    winner = data["seçimin gerçekleşme olasılığı"]
+    valid = f"QPR ile Swansea maçında beraberlik ihtimali {probability} iken bir tarafın kazanma olasılığı {winner}."
     assert checked_coupon_reason(valid, candidate, risk) == valid
     with pytest.raises(ValueError):
         checked_coupon_reason(valid.replace("beraberlik", "QPR galibiyeti"), candidate, risk)
+    with pytest.raises(ValueError, match="eşleşmiyor"):
+        checked_coupon_reason(valid.replace(winner, probability), candidate, risk)
+
+
+def test_aberdeen_first_draft_must_link_draw_and_winner_to_their_percentages():
+    c = {"match": "Aberdeen – Motherwell", "market": "12", "settlement": {"kind": "double_chance", "outcome": "12"}}
+    data = {"Aberdeen galibiyeti": "%40,0", "Motherwell galibiyeti": "%33,3",
+            "maçın berabere bitme olasılığı": "%26,7", "seçimin gerçekleşme olasılığı": "%73,3"}
+    brief, sources = writing_plan(c, data, {})
+    assert "%26,7" in brief["gerekce_2"]["Soru"] and "%73,3" in brief["gerekce_2"]["Soru"]
+    valid = "Aberdeen ile Motherwell maçında bir tarafın kazanma ihtimali %73,3, beraberlik ihtimali ise %26,7."
+    assert checked_coupon_reason(valid, c, sources[1]) == valid
+    with pytest.raises(ValueError, match="stadyum"):
+        checked_coupon_reason(valid.replace("maçında", "maçında X Stadyumu'nda"), c, sources[1])
+    for invalid in [
+        "Aberdeen ile Motherwell maçında beraberlik olasılığı sadece %26,7 olarak hesaplandı.",
+        "Aberdeen ile Motherwell maçında beraberlik ihtimali %73,3, bir tarafın kazanma olasılığı %26,7.",
+    ]:
+        with pytest.raises(ValueError):
+            checked_coupon_reason(invalid, c, sources[1])
 
 
 def test_unbroken_no_draw_streak_is_written_as_a_negative():
