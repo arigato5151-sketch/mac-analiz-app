@@ -319,14 +319,14 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
             f"{candidate['match']} karşılaşmasında {target} {line} gol eşiğiyle karşılaştır. "
-            f"Önce {line} eşiğini an. {expectation} değerinin bu eşiğin {direction} olduğunu "
-            "takım adlarıyla açıkla. İstatistik başlığını kopyalama. Tahmini tek bir yüklemle anlat."
+            f"Önce {line} eşiğini an. Takım adlarıyla birlikte {expectation} değerini ve "
+            f"'{direction}' sözcüğünü mutlaka yaz. Tek bir yüklem kullan."
         )
     elif topic == "beraberlik riski":
         question = (
-            f"{candidate['match']} için modelin beraberliğe ayırdığı {facts[_DRAW]} payını "
-            "maçtan bir kazanan çıkması açısından yorumla. İki takımın adını kullan. "
-            "Yüzdeyi yalnız beraberlikle ilişkilendir. Kazanan takımı tahmin etme, ek sayı hesaplama."
+            f"Beraberliğe ayrılan {facts[_DRAW]} payın {candidate['match']} için anlamını açıkla. "
+            "Önce kazanan çıkması beklentisini belirt, ardından modelin beraberlik yüzdesini ver. "
+            "İki takımın adını yaz. Kazanan takımı tahmin etme, ek sayı hesaplama."
         )
     elif topic == "karşılıklı gol":
         question = (
@@ -335,15 +335,15 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         )
     elif topic.startswith("iki takım"):
         question = (
-            "Her iki takımın adını ve kendi gol atma yüzdesini aynı cümlede ver. "
+            "Takım adlarını ve kendi gol atma yüzdelerini verilen sırayla aynı cümlede yaz. "
             "Bu iki verinin 'karşılıklı gol' seçimi açısından anlamını açıkla. "
             "Takımları birbiriyle kıyaslama. Ortak olasılık hesaplama."
         )
     elif topic.startswith("çifte şans"):
         pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
         question = (
-            f"Aynı cümlede {pairs} olasılıklarını birlikte yaz. Her iki yüzdeyi de % işaretiyle aynen koru. "
-            "Toplam hesaplama. "
+            f"{pairs} olasılıklarını tam bu sırayla aynı cümlede ver. "
+            "Yalnızca bu iki yüzdeyi % işaretiyle aynen yaz. Toplam hesaplama. "
         )
         if rule.get("outcome") == "12":
             question += (
@@ -442,7 +442,12 @@ def pair_writing_plans(picks: list[tuple[dict, dict]], legs: int) -> list[tuple[
                     if angle in {"goal_mean", "goal_range"} and angle in used:
                         continue
                     key = used | {angle} if angle else used
-                    option = (cost + i, order + (i,))
+                    # A directly measured event is more informative than
+                    # comparing a mean with a line. Prefer it when available.
+                    penalty = 3 if angle == "goal_mean" and any(
+                        evidence_angle(s) == "goal_range" for s in sources
+                    ) else 0
+                    option = (cost + i + penalty, order + (i,))
                     if key not in following or option < following[key]:
                         following[key] = option
             states = following
@@ -617,7 +622,8 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         ) and not re.search(r"\b(?:ikinci|iki|2) gol", text):
             raise ValueError("Takım 1,5 alt için ilk golün olasılığı çıkarılamaz.")
         below = r"\b(?:alt(?:ı\w*|ta|tan)?|aşağı\w*|düşük\w*|az|aşmıyor|aşmadı\w*|geçmiyor|aşmaz|geçmez|gerisinde|aşmay\w*)\b|<"
-        above = r"\b(?:üst(?:ü\w*|te|ten)?|üzeri\w*|yüksek\w*|fazla|aştı\w*|aşar|aşıyor|geçti\w*|geçiyor)\b|>"
+        above = (r"\b(?:üst(?:ü\w*|te|ten)?|üzeri\w*|yüksek\w*|fazla|aştı\w*|aşar|aşıyor|geçti\w*|geçiyor"
+                 r"|(?:eşiğini|sınırını|çizgisini) (?:aşan|geçen))\b|>")
         opposite = above if under else below
         # "en fazla 3" supports under 3.5; "en az 3" supports over 2.5.
         comparison = text.replace("en fazla ", "alt ").replace("en az ", "üst ")

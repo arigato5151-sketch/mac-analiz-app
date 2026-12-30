@@ -167,6 +167,18 @@ def test_maximize_first_fields_without_trading_off_uniqueness():
     assert ai._distinct_reasons(options) == {0: (2, "b"), 1: (1, "a"), 2: (1, "c")}
 
 
+def test_first_percentage_schema_preserves_order_and_prevents_extra_totals():
+    sentence = {"type": "string", "pattern": r"^[^.!?\r\n]+\.$"}
+    facts = {"Hibernian galibiyeti": "%55,0", "ST Mirren galibiyeti": "%23,6"}
+    schema = ai._first_reason_schema({"gerekce_1": {"İstatistik": facts}}, sentence)
+    first = "Hibernian için %55,0, ST Mirren için %23,6 galibiyet ihtimali hesaplanıyor."
+    assert re.fullmatch(schema["pattern"], first)
+    assert not re.fullmatch(schema["pattern"], first[:-1] + ", toplam %78,6.")
+    assert not re.fullmatch(schema["pattern"], "Hibernian için %23,6, ST Mirren için %55,0.")
+    assert not re.fullmatch(schema["pattern"], first + " İkinci cümle.")
+    assert ai._first_reason_schema({"İstatistik": {"Son maçlarda": "4/5"}}, sentence) == sentence
+
+
 def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
     context = _quality_context([0.624, 0.671, 0.639, 0.624])
     fixtures = ("Crystal Palace – Bournemouth", "Hibernian – ST Mirren")
@@ -190,6 +202,8 @@ def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
         if "Maç" not in prompt:
             return json.dumps(_response())
         if prompt["Maç"] == fixtures[0]:
+            assert "toplam en az 3 gol" in prompt["gerekce_1"]["İstatistik"]
+            assert "Maç toplamı beklenen gol" in prompt["gerekce_3"]["İstatistik"]
             return _writer_response(mean)
         if prompt["Maç"] == fixtures[1]:
             return json.dumps({"gerekce_1": "Veri yok.",
@@ -202,9 +216,11 @@ def test_replay_mixed_totals_uses_third_fact_if_form_fails(monkeypatch):
         context, api_key="", fallback_providers=[nvidia_provider("test", coupons=True)]
     )
     assert len(calls) == 5
-    assert [(p["nvidia_reason_rank"], p["ai_reason"]) for p in mixed["picks"]] == [(1, mean), (3, distribution)]
+    # The mock returned a mean even for the probability question. Only its
+    # third field corresponds to that data, so never count it as a first.
+    assert [(p["nvidia_reason_rank"], p["ai_reason"]) for p in mixed["picks"]] == [(3, mean), (3, distribution)]
     assert "karakter" in mixed["picks"][1]["nvidia_first_issue"]
-    assert "nvidia_first_issue" not in mixed["picks"][0]
+    assert "Gol aralığı" in mixed["picks"][0]["nvidia_first_issue"]
 
 
 def test_first_reply_can_use_an_earlier_alternative_to_resolve_a_later_collision():
