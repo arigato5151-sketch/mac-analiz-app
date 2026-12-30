@@ -2245,7 +2245,7 @@ def _complete_nvidia_coupons(
                     angles[len(options), rank] = evidence_angle(facts)
                     choices.append((rank, reason, pattern))
             if not choices:
-                issue = " ".join(dict.fromkeys(issues)) or "NVIDIA seçim gerekçesi göndermedi."
+                issue = " ".join(f"{n}. öneri: {why}" for n, why in enumerate(issues, 1)) or "NVIDIA seçim gerekçesi göndermedi."
                 raise ValueError(f"{ref} ({brief['Maç']}, {candidate['market']}): {issue}")
             # Keep a diagnostic for the current success screen, not the raw drafts.
             if choices[0][0] != 1:
