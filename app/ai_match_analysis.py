@@ -2142,7 +2142,7 @@ def _complete_nvidia_coupons(
             jobs.append((ref, candidate, facts, context))
     with ThreadPoolExecutor(max_workers=4) as pool:
         replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
-        for (ref, candidate, facts, _), reply in zip(jobs, replies):
+        for (ref, candidate, facts, brief), reply in zip(jobs, replies):
             try:
                 alternatives = reply.result()
             except (MatchAnalysisAIError, ValueError) as exc:
@@ -2150,33 +2150,34 @@ def _complete_nvidia_coupons(
             other_names = team_names.difference(candidate["match"].split(" – "))
             # Choose only verbatim prose from this pick's single writing response.
             # No repair prompt, local template or replacement selection.
-            issue = "NVIDIA seçim gerekçesi göndermedi."
+            issues = []
             for line in alternatives:
                 if not line.strip():
                     continue
                 try:
                     reason = checked_coupon_reason(line, candidate, facts)
                 except ValueError as exc:
-                    issue = str(exc)
+                    issues.append(str(exc))
                     continue
                 if candidate["settlement"] and " – " in candidate["match"] and not any(
                     re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I)
                     for name in candidate["match"].split(" – ")
                 ):
-                    issue = "Gerekçede maçtaki takımlardan birinin adı bulunmalı."
+                    issues.append("Gerekçede maçtaki takımlardan birinin adı bulunmalı.")
                     continue
                 if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I) for name in other_names):
-                    issue = "Gerekçede başka bir maçtan takım var."
+                    issues.append("Gerekçede başka bir maçtan takım var.")
                     continue
                 pattern = reason_pattern(reason, candidate["match"])
                 if repeated_pattern(pattern, patterns):
-                    issue = "Gerekçe başka bir seçimi aynı kalıpla tekrarlıyor."
+                    issues.append("Gerekçe başka bir seçimi aynı kalıpla tekrarlıyor.")
                     continue
                 patterns.append(pattern)
                 candidate["ai_reason"] = reason
                 break
             else:
-                raise ValueError(f"{ref}: {issue}")
+                issue = " ".join(dict.fromkeys(issues)) or "NVIDIA seçim gerekçesi göndermedi."
+                raise ValueError(f"{ref} ({brief['Maç']}, {candidate['market']}): {issue}")
     return [result["balanced"], result["mixed"]]
 
 
