@@ -1744,7 +1744,7 @@ def render_auto_coupon(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
             "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
             "tek yanıtta üç Türkçe gerekçe önerir. İlk önerilerin verileri iki kupon için birlikte planlanır. "
-            "İlk cümlede yüzde sırası da denetlenir. Alternatif seçilirse nedeni gösterilir. "
+            "İlk önerilerin kaçının geçerli olduğu ve önceki önerilerin neden atlandığı gösterilir. "
             "Takım adı, sayılar ve anlatım denetiminden geçen bir cümle kaydedilir. "
             "Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
@@ -1961,7 +1961,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 28,
+                "market_diversity_version": 29,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2074,9 +2074,12 @@ def render_auto_coupon(
                 st.session_state["ai_coupon_reason_ranks"] = [
                     pick.get("nvidia_reason_rank") for variant in variants for pick in variant["picks"]
                 ]
-                st.session_state["ai_coupon_first_issues"] = [
-                    (pick["match"], pick["market"], pick["nvidia_reason_rank"], pick["nvidia_first_issue"])
-                    for variant in variants for pick in variant["picks"] if pick.get("nvidia_first_issue")
+                st.session_state["ai_coupon_first_valid"] = sum(
+                    pick.get("nvidia_first_valid") is True for variant in variants for pick in variant["picks"]
+                )
+                st.session_state["ai_coupon_skipped"] = [
+                    (pick["match"], pick["market"], pick["nvidia_reason_rank"], pick["nvidia_skipped"])
+                    for variant in variants for pick in variant["picks"] if pick.get("nvidia_skipped")
                 ]
                 st.rerun()
             except Exception as exc:
@@ -2085,17 +2088,21 @@ def render_auto_coupon(
     if st.session_state.pop("ai_coupon_saved_day", None) == selected_day:
         st.success("Dengeli ve Karma kuponlar kaydedildi.")
         ranks = st.session_state.pop("ai_coupon_reason_ranks", [])
-        first_issues = st.session_state.pop("ai_coupon_first_issues", [])
+        first_valid = st.session_state.pop("ai_coupon_first_valid", None)
+        skipped = st.session_state.pop("ai_coupon_skipped", [])
         if st.session_state.pop("ai_coupon_saved_nvidia", False):
             st.caption("NVIDIA’nın ilk seçim yanıtı doğrulandı. Düzeltme isteği gönderilmedi. "
                        "Nemotron Super her maçın gerekçesini ayrı yazdı.")
             if ranks and all(rank in (1, 2, 3) for rank in ranks):
+                if first_valid is not None:
+                    st.caption(f"İlk gerekçe önerilerinin {first_valid}/{len(ranks)} tanesi tek başına doğrulamadan geçti.")
                 st.caption(
                     f"İlk yanıttaki üç öneriden {ranks.count(1)} seçimde birinci, "
                     f"{ranks.count(2)} seçimde ikinci, {ranks.count(3)} seçimde üçüncü cümle kaydedildi."
                 )
-                for match, market, rank, explanation in first_issues:
-                    st.caption(f"{match} · {market} · {rank}. öneri kaydedildi. {explanation}")
+                for match, market, rank, explanations in skipped:
+                    details = " ".join(f"{n}. öneri — {why}" for n, why in enumerate(explanations, 1))
+                    st.caption(f"{match} · {market} · {rank}. öneri kaydedildi. {details}")
     if can_generate_as_user and nvidia["api_key"]:
         with st.expander("Yedek sağlayıcı kontrolü"):
             st.caption("NVIDIA iki örnek maçla sınanır. Kupon kaydedilmez.")

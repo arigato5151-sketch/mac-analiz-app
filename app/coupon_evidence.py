@@ -12,6 +12,7 @@ from app.coupon_results import settle_coupon_selection
 
 _BOTH_SCORE = "iki takımın da gol atma olasılığı"
 _DRAW = "maçın berabere bitme olasılığı"
+_WINNER = "bir tarafın kazanma olasılığı"
 
 
 def _number(value: float, digits: int = 1) -> str:
@@ -286,16 +287,28 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         if rule.get("kind") == "total_goals":
             club, _, event = facts["Olay"].partition(" maçlarında ")
             question = (
-                f"'{event}' bulgusunu öne al. Bu olay {club} takımının son {games} maçının {frequency} "
-                f"görüldü. Yalnız {club} adını kullan. Maç sayısını ve gol sayısını rakamla yaz. "
-                "Toplam goller farklı rakiplerle oynanan maçlara aittir."
+                f"Yalnız {club} adını an. '{event}' bilgisini 'son {games} maçının {frequency}' "
+                "ifadesiyle ver. Bu maçların her birindeki toplam gol sayısından söz et. "
+                "Bahis adını tekrarlama, ek yorum yapma."
             )
+            if hits == games:
+                question = (
+                    f"Yalnız {club} adını yaz. Takım adını iyelik ekiyle kullan. "
+                    f"'Son {games} maçının tamamında' ve '{event}' bilgilerini bir araya getir. "
+                    "Goller maç toplamıdır. Gelecekle ilgili tahmin ekleme."
+                )
         elif rule.get("kind") == "double_chance" and rule.get("outcome") == "12":
             club = facts["Olay"].removesuffix(" berabere kalmadı")
             question += (
                 f"Yalnız {club} adını kullan. Bu takımın farklı rakiplerle oynadığı "
                 "maçlardan söz et. Kazananın kim olduğunu varsayma."
             )
+            if hits == games:
+                question = (
+                    f"{club} takımının son {games} maçının hiçbirinde beraberlik görülmedi. "
+                    f"Yalnız {club} adını iyelik ekiyle kullan. 'Son {games} maçının tamamında' "
+                    "ifadesinden sonra bir kazanan çıktığını belirt. Takımın hepsini kazandığını söyleme."
+                )
         elif label.endswith(" kazanamadı"):
             club = facts["Olay"].removesuffix(" kazanamadı")
             question += (
@@ -307,9 +320,9 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
     elif topic == "gol aralığı":
         event, probability = next(iter(facts.items()))
         question = (
-            f"Modelin {probability} olasılık verdiği '{event}' sonucunu anlat. "
-            f"Özne model olsun. {candidate['match']} maçının iki takımını da an. "
-            f"'{event}' ifadesini bölmeden ve rakamla yaz. Yüzdeyi aynen koru."
+            f"'{probability} olasılıkla' diye başla. {candidate['match']} maçında "
+            f"'{event}' beklendiğini belirt. '{event}' ifadesini bölmeden rakamla yaz. "
+            "İki takımın adını da kullan. Yüzdenin ne demek olduğunu tanımlama."
         )
     elif "gol beklentisi ve pazar sınırı" in facts:
         label, expectation = next((k, v) for k, v in facts.items() if k.endswith("beklenen gol"))
@@ -321,6 +334,13 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             f"{candidate['match']} karşılaşmasında {target} {line} gol eşiğiyle karşılaştır. "
             f"Önce {line} eşiğini an. Takım adlarıyla birlikte {expectation} değerini ve "
             f"'{direction}' sözcüğünü mutlaka yaz. Tek bir yüklem kullan."
+        )
+    elif topic == "beraberlik riski" and _WINNER in facts:
+        question = (
+            f"{candidate['match']} için iki olasılığı karşılaştır. Önce beraberlik için {facts[_DRAW]}, "
+            f"ardından bir tarafın kazanması için {facts[_WINNER]} yaz. "
+            "İki takımın adını, 'beraberlik' ve 'kazanma' sözcüklerini kullan. "
+            "Kazanan takımı tahmin etme."
         )
     elif topic == "beraberlik riski":
         question = (
@@ -347,12 +367,15 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         )
         if rule.get("outcome") == "12":
             question += (
-                "Her takımın adından hemen sonra kendi galibiyet yüzdesi gelsin. "
-                "Bu iki ihtimalin neden beraberlik dışı bir sonuca işaret ettiğini açıkla. "
-                "Yalnız iki yüzde yaz, kazananı seçme."
+                "Bir tarafın kazanma beklentisini galibiyet paylarıyla açıkla. "
+                "Önce ev sahibinin, sonra deplasman takımının adını ve kazanma şansını ver. "
+                "Cümleyi ikinci takımın yüzdesiyle bitir. Ek sonuç cümleciği yazma."
             )
         else:
-            question += "Maç henüz başlamadı. Hangi takımın bu iki durumda puan alabileceğini geniş zamanla anlat."
+            question += (
+                "Puan alabilecek takımın adıyla başla. Ardından galibiyet ve beraberlik olasılıklarını ver. "
+                "Stadyum, şehir veya saha bilgisi ekleme. Maç henüz başlamadı."
+            )
     elif topic.startswith("olası skor"):
         question = (f"Her cümlede {facts['seçimi destekleyen en olası skor']} skorunu rakamla yaz. "
                     "Bu skorun seçimle nasıl örtüştüğünü koşullu anlat.")
@@ -390,7 +413,12 @@ def writing_plan(
             and "seçimin gerçekleşme olasılığı" in remaining):
         topics.append(("karşılıklı gol", {_BOTH_SCORE: remaining["seçimin gerçekleşme olasılığı"]}))
     if rule and rule.get("kind") == "double_chance" and rule.get("outcome") == "12" and _DRAW in remaining:
-        topics.append(("beraberlik riski", {_DRAW: remaining[_DRAW]}))
+        # Use both complementary masses from the score matrix. A draw
+        # percentage on its own left the writer to infer the winning event.
+        contrast = {_DRAW: remaining[_DRAW]}
+        if "seçimin gerçekleşme olasılığı" in remaining:
+            contrast[_WINNER] = remaining["seçimin gerçekleşme olasılığı"]
+        topics.append(("beraberlik riski", contrast))
     if len(topics) == 1:
         return brief, [primary] * 3
     if len(topics) == 2:
@@ -530,6 +558,8 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if not turkish_commentary(reason, {"medium": [{"reason": reason, "market": market}]}):
         raise ValueError("Gerekçe Türkçe dil veya futbol terimi kontrolünden geçmedi.")
     text = reason.lower().replace("i̇", "i")
+    if re.search(r"\b(?:stadyum\w*|statta|stadı\w*|stadium)\b", text):
+        raise ValueError("Maç verilerinde stadyum bilgisi yok.")
     if re.search(r"^(?:[-*•#]|[0-9]+[.)]\s)|[.!?]\s+\S|[\r\n]", text):
         raise ValueError("Gerekçe tek bir düz cümle olmalı.")
     if re.search(
@@ -540,6 +570,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         r"|\bmaç toplamı beklenen gol\b|\b\d+,\d+\s+(?:üzerinde|altında)\s+bir tahmin\b"
         r"|\bbeklenen toplam gol\b[^.!?]*\bolarak tahmin edilir\b"
         r"|\b(?:ifadesiyle ifade|bu yüzde|bu oran) (?:edil\w*|karşılıklı gol ifadesi\w*)\b"
+        r"|\bmaçında\b[^.!?]*\bher birinde\b"
         r"|\b(maç|gol|takım|için|ve|bu)\s+\1\b",
         text,
     ):
@@ -637,11 +668,20 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                 if not aligned or not re.search(below if under else above, comparison):
                     raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
     if rule.get("kind") == "double_chance":
-        if _DRAW in facts and len(facts) == 1:
-            if not re.search(r"\b(?:beraberlik|berabere)", text) or not re.search(
-                r"\b(?:kazan\w*|galibiyet\w*|kazanan\w*|berabere bitme[yz]\w*|eşitliğin bozul\w*)\b", text
-            ):
+        if _DRAW in facts and set(facts) <= {_DRAW, _WINNER}:
+            draw = re.search(r"\b(?:beraberli[kğ]|berabere)", text)
+            winner = re.search(r"\b(?:kazan\w*|galibiyet\w*|berabere bitme[yz]\w*|eşitliğin bozul\w*)\b", text)
+            if not draw or not winner:
                 raise ValueError("Beraberlik riski ve kazanan çıkması birlikte açıklanmalı.")
+            if _WINNER in facts:
+                expected = [_figures(facts[_DRAW]), _figures(facts[_WINNER])]
+                if winner.start() < draw.start():
+                    expected.reverse()
+                actual = [_figures(m[0]) for m in re.finditer(
+                    r"(?:%\s*|yüzde\s+)\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?%", text
+                )]
+                if actual != expected:
+                    raise ValueError("Beraberlik ve kazanma yüzdeleri ilgili sonuçlarla eşleşmiyor.")
         for label in facts:
             if label.startswith("Son maçlarda ") and label.endswith(" berabere kalmadı"):
                 club = label.removeprefix("Son maçlarda ").removesuffix(" berabere kalmadı")

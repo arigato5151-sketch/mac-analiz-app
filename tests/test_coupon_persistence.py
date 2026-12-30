@@ -244,6 +244,9 @@ render_auto_coupon(matches, analyses, teams, date(2099,1,1))
     assert calls == ["GOOGLE_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY"]
     assert any("ilk seçim yanıtı doğrulandı" in caption.value for caption in app.caption)
     assert any("4 seçimde birinci, 0 seçimde ikinci, 0 seçimde üçüncü" in caption.value for caption in app.caption)
+    assert any("4/4" in caption.value for caption in app.caption)
+    assert all("nvidia_skipped" not in p and "nvidia_first_valid" not in p
+               for coupon in submissions[1]["coupons"] for p in coupon["picks"])
     assert "nvidia_reason_rank" not in submissions[1]["coupons"][0]["picks"][0]
     assert submissions[1]["coupons"][0]["picks"][0]["reason"] == (
         "Takım 1 için galibiyet olasılığı %50,0, beraberlik olasılığı ise %30,0."
