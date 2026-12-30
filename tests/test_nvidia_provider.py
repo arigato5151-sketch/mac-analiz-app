@@ -31,7 +31,8 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
             assert set(ctx) == {"Maç", "Seçim", "İstatistik", "Soru"}
             assert "Türkçe" in body["messages"][0]["content"]
             index = (int(ctx["Maç"].split()[1]) - 1) * 2 + (1 if ctx["Seçim"] == "1X" else 2)
-            message = {"content": _reason(f"C{index}")}
+            assert body["response_format"]["json_schema"]["schema"]["required"] == ["takim", "veri", "kosul"]
+            message = {"content": _writer_response(_reason(f"C{index}"))}
         else:
             assert body["response_format"]["type"] == "json_schema"
             schema = body["response_format"]["json_schema"]["schema"]
@@ -79,6 +80,17 @@ def _reason(ref):
     }.get(ref, "Bilinmeyen")
 
 
+def _writer_response(reason):
+    return json.dumps(dict.fromkeys(["takim", "veri", "kosul"], reason))
+
+
+@pytest.mark.parametrize("bad", ['{"takim":"tek"}', '{"takim":1,"veri":"x","kosul":"y"}', "1. metin\n2. metin"])
+def test_writer_requires_three_separate_text_fields(monkeypatch, bad):
+    monkeypatch.setattr(ai, "generate_match_analysis", lambda *args, **kwargs: bad)
+    with pytest.raises(ValueError):
+        ai._write_nvidia_reason({}, nvidia_provider("test", coupons=True))
+
+
 def _response(balanced=("C2", "C4"), mixed=("C1", "C3")):
     return {"selections": "balanced=" + ",".join(balanced) + "|mixed=" + ",".join(mixed)}
 
@@ -94,8 +106,9 @@ def test_history_is_local_and_only_first_response_prose_can_be_saved(monkeypatch
             return json.dumps(_response())
         text = _reason("C" + prompt["Maç"].split()[-1])
         if prompt["Maç"] == "Maç 2" and has_alternative:
-            return text + "\nCardiff oyunlarında 1,10 gol beklentisi dikkat çekiyor.\n" + alternative
-        return text
+            return json.dumps({"takim": text, "veri": "Cardiff oyunlarında 1,10 gol beklentisi dikkat çekiyor.",
+                               "kosul": alternative})
+        return _writer_response(text)
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
     options = dict(api_key="", fallback_providers=[nvidia_provider("test", coupons=True)],
@@ -140,7 +153,7 @@ def test_incomplete_nvidia_pair_never_enters_automatic_pool(monkeypatch, bad):
 def isolated_writer(monkeypatch):
     def write(ctx, provider):
         assert provider["name"] == "NVIDIA NIM" and "İddaa" not in str(ctx)
-        return _reason("C" + ctx["Maç"].split()[-1])
+        return [_reason("C" + ctx["Maç"].split()[-1])]
     monkeypatch.setattr(ai, "_write_nvidia_reason", write)
 
 
@@ -334,8 +347,8 @@ def test_template_and_other_fixture_fail_without_retry_or_fill(monkeypatch, fail
     def write(ctx, provider):
         team = ctx["Maç"].split()[0]
         if failure == "other_fixture" and team == "Cardiff":
-            return "Cardiff için 1,10 gol beklenirken Stoke savunması zorlanıyor."
-        return f"{team} için 1,10 gol beklentisi bu maçtaki tercihi destekliyor."
+            return ["Cardiff için 1,10 gol beklenirken Stoke savunması zorlanıyor."]
+        return [f"{team} için 1,10 gol beklentisi bu maçtaki tercihi destekliyor."]
 
     monkeypatch.setattr(ai, "_write_nvidia_reason", write)
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
@@ -352,8 +365,8 @@ def test_invalid_isolated_reason_stops_whole_pair(monkeypatch, bad):
         if "Maç" not in prompt:
             return json.dumps(_response())
         if prompt["Maç"] == "Maç 1":
-            return bad
-        return _reason("C" + prompt["Maç"].split()[-1])
+            return _writer_response(bad)
+        return _writer_response(_reason("C" + prompt["Maç"].split()[-1]))
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
     with pytest.raises(ai.MatchAnalysisAIError, match="Otomatik tamamlama yapılmadı"):

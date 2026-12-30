@@ -202,12 +202,13 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
         side = 0 if "1" in home else 1
         if "2,5" in ctx["Seçim"]:
             side += 2
-        return [
+        texts = [
             'Takım 1 için galibiyet olasılığı %50,0, beraberlik olasılığı ise %30,0.',
             'Takım 2 lehine 2-1 senaryosu ev sahibinin yenilmezliğiyle uyumlu.',
             'Takım 1 için 2-1 skor senaryosu toplam golün 2,5 üstünde kalmasını destekliyor.',
             'Takım 2 sahasında 2-1 galip gelirse en az 3 gol şartı karşılanır.',
-        ][side]
+        ]
+        return [texts[side]]
 
     monkeypatch.setattr(main, "load_recent_coupon_reasons", lambda teams: [])
     monkeypatch.setattr(ai_match_analysis, "_write_nvidia_reason", write)
