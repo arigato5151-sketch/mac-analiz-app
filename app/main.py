@@ -1743,7 +1743,7 @@ def render_auto_coupon(
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
             "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
-            "tek yanıtta üç Türkçe gerekçe önerir. Kuponda mümkün olduğunca farklı maç verilerine dayanan gerekçeler seçilir. "
+            "tek yanıtta üç Türkçe gerekçe önerir. Maça özgü farklı veriler önceliklidir. Karşılıklı gol için ortak olasılık da değerlendirilir. "
             "Takım adı, sayılar ve anlatım denetiminden geçen bir cümle kaydedilir. "
             "Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
@@ -1960,7 +1960,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 23,
+                "market_diversity_version": 24,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,

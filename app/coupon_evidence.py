@@ -10,6 +10,9 @@ from app.commentary_language import turkish_commentary
 from app.coupon_results import settle_coupon_selection
 
 
+_BOTH_SCORE = "iki takımın da gol atma olasılığı"
+
+
 def _number(value: float, digits: int = 1) -> str:
     return f"{value:.{digits}f}".replace(".", ",")
 
@@ -307,10 +310,17 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             f"Takım adlarını, {expectation} değerini ve '{line} sınırının {direction}' ifadesini kullan. "
             "İstatistik başlığını kopyalama. Tahmini tek bir yüklemle anlat."
         )
+    elif topic == "karşılıklı gol":
+        question = (
+            f"{candidate['match']} maçında iki takımın da gol bulma ihtimalini {facts[_BOTH_SCORE]} "
+            "olarak yorumla. İki takımın adını ve 'karşılıklı gol' ifadesini kullan. "
+            "Bu yüzde iki takımın birlikte gol bulma olasılığıdır."
+        )
     elif topic.startswith("iki takım"):
         question = (
             "Her iki takımın adını ve kendi gol atma yüzdesini aynı cümlede ver. "
-            "Takım adlarına iyelik için gereken ekleri getir. İki olasılığı karşılaştıran bir fiil kullan."
+            "Bu iki verinin 'karşılıklı gol' seçimi açısından anlamını açıkla. "
+            "Takımları birbiriyle kıyaslama. Ortak olasılık hesaplama."
         )
     elif topic.startswith("çifte şans"):
         pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
@@ -321,7 +331,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         if rule.get("outcome") == "12":
             question += "İki galibiyet de beraberlik dışındaki sonuçlardır. Tek bir tarafı seçme."
         else:
-            question += "Bu iki sonucun da hangi takıma puan getirdiğini açıkla."
+            question += "Maç henüz başlamadı. Hangi takımın bu iki durumda puan alabileceğini geniş zamanla anlat."
     elif topic.startswith("olası skor"):
         question = (f"Her cümlede {facts['seçimi destekleyen en olası skor']} skorunu rakamla yaz. "
                     "Bu skorun seçimle nasıl örtüştüğünü koşullu anlat.")
@@ -355,6 +365,9 @@ def writing_plan(
         goals = int(rule["line"]) + int(not under)
         event = f"toplam {'en fazla' if under else 'en az'} {goals} gol"
         topics.append(("gol aralığı", {event: remaining["seçimin gerçekleşme olasılığı"]}))
+    if (rule and rule.get("kind") == "btts" and rule.get("outcome") == "yes"
+            and "seçimin gerçekleşme olasılığı" in remaining):
+        topics.append(("karşılıklı gol", {_BOTH_SCORE: remaining["seçimin gerçekleşme olasılığı"]}))
     if len(topics) == 1:
         return brief, [primary] * 3
     if len(topics) == 2:
@@ -376,6 +389,8 @@ def evidence_angle(source: dict[str, str]) -> str:
         return "goal_range"
     if any(k.startswith("Son maçlarda ") for k in source):
         return "form"
+    if _BOTH_SCORE in source:
+        return "joint_scoring"
     if any(k.endswith("gol atma olasılığı") for k in source):
         return "scoring"
     if any(k.endswith("galibiyeti") for k in source):
@@ -414,6 +429,21 @@ def repeated_pattern(pattern: tuple[str, ...], previous: list[tuple[str, ...]]) 
         )
         for other in previous
     )
+
+
+def _check_team_percentages(reason: str, percentages: dict[str, str]) -> None:
+    """Require the two percentages in the order of their corresponding clubs."""
+    mentions = []
+    for club, percentage in percentages.items():
+        name = re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I)
+        if not name:
+            raise ValueError("İki olasılık da takım adlarıyla belirtilmeli.")
+        mentions.append((name.start(), _figures(percentage)))
+    values = [_figures(m[0]) for m in re.finditer(
+        r"(?:%\s*|yüzde\s+)\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?%", reason, re.I
+    )]
+    if len(values) != 2 or [v for _, v in sorted(mentions)] != values:
+        raise ValueError("Yüzdeler ilgili takımlarla eşleşmiyor.")
 
 
 def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str, str]) -> str:
@@ -475,26 +505,15 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         if re.search(r"\b(?:attı\w*|yedi\w*|kaydetti\w*|gol buldu\w*)\b", individual):
             raise ValueError("Maçtaki toplam gol sayısı tek takımın golü gibi anlatılamaz.")
     if rule.get("kind") == "double_chance" and any(k.endswith("galibiyeti") for k in facts):
+        if re.search(r"\bpuan (?:getirdi|aldı|kazandı|kazandırdı|çıkardı)\b", text):
+            raise ValueError("Oynanmamış maçta puan kazanılmış gibi anlatılamaz.")
         outcomes = {k: v for k, v in facts.items() if k == "beraberlik" or k.endswith("galibiyeti")}
         missing_percentages = [v for v in outcomes.values() if not _figures(v) <= cited]
         if missing_percentages:
             raise ValueError("Çifte şansın iki sonucunu da yüzdeleriyle belirtmek gerekir. "
                              f"Eksik değerler: {', '.join(missing_percentages)}.")
         if rule.get("outcome") == "12" and len(outcomes) == 2:
-            # Both team names and their corresponding percentages must appear.
-            # Merely finding the two numbers also accepts swapped percentages.
-            mentions = []
-            for label, percentage in outcomes.items():
-                club = label.removesuffix(" galibiyeti")
-                name = re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I)
-                if not name:
-                    raise ValueError("İki galibiyet olasılığı da takım adlarıyla belirtilmeli.")
-                mentions.append((name.start(), _figures(percentage)))
-            values = [_figures(m[0]) for m in re.finditer(
-                r"(?:%\s*|yüzde\s+)\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?%", text
-            )]
-            if len(values) != 2 or [v for _, v in sorted(mentions)] != values:
-                raise ValueError("Galibiyet yüzdeleri ilgili takımlarla eşleşmiyor.")
+            _check_team_percentages(reason, {k.removesuffix(" galibiyeti"): v for k, v in outcomes.items()})
     if rule.get("kind") in ("total_goals", "team_goals") and "line" in rule:
         threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
         allowed.add(str(threshold))
@@ -560,4 +579,15 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         opposite = "yok" if rule["outcome"] == "yes" else "var"
         if re.search(rf"\b(?:kg|karşılıklı gol)\W+{opposite}\b", text):
             raise ValueError("Gerekçenin karşılıklı gol yönü seçimle çelişiyor.")
+        if rule["outcome"] == "yes" and evidence_angle(facts) in {"scoring", "joint_scoring"}:
+            if not re.search(r"\b(?:karşılıklı gol|iki (?:takım|ekip|taraf)(?:ın|in)? da gol)", text):
+                raise ValueError("Gol yüzdelerinin karşılıklı golle ilişkisi belirtilmeli.")
+            if _BOTH_SCORE in facts:
+                clubs = candidate.get("match", "").split(" – ")
+                if any(club and not re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I) for club in clubs):
+                    raise ValueError("Karşılıklı gol için iki takımın da adı gerekli.")
+            else:
+                _check_team_percentages(reason, {
+                    k.removesuffix(" gol atma olasılığı"): v for k, v in facts.items() if k.endswith(" gol atma olasılığı")
+                })
     return reason
