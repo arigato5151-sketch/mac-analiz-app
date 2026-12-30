@@ -330,7 +330,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if not turkish_commentary(reason, {"medium": [{"reason": reason, "market": market}]}):
         raise ValueError("Gerekçe Türkçe dil veya futbol terimi kontrolünden geçmedi.")
     text = reason.lower().replace("i̇", "i")
-    if re.search(r"^(?:[-*•#]|[0-9]+[.)]\s)|[.!?]\s+\S", text):
+    if re.search(r"^(?:[-*•#]|[0-9]+[.)]\s)|[.!?]\s+\S|[\r\n]", text):
         raise ValueError("Gerekçe tek bir düz cümle olmalı.")
     if re.search(
         r"\b(?:maçta|maçında|karşılaşmada|karşılaşmasında)\s+(?:\d+|üç|dört|beş)['’‘]?[ıiuü]nd[ae]\b"

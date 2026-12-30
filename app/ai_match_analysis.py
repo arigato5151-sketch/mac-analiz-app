@@ -2055,23 +2055,33 @@ def _nvidia_pairs(allowed: dict[str, dict[str, Any]], legs: int) -> list[dict[st
 
 def _write_nvidia_reason(
     context: dict[str, Any], provider: dict[str, Any],
-) -> str:
+) -> list[str]:
     """One isolated writing request. Neither other fixtures nor odds enter it."""
-    return generate_match_analysis(
+    fields = ["takim", "veri", "kosul"]
+    raw = generate_match_analysis(
         context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
         provider=provider["provider"], base_url=provider["base_url"],
-        extra_body=provider.get("extra_body"), max_output_tokens=350,
+        extra_body=provider.get("extra_body"), max_output_tokens=512,
+        json_mode=True, strict_json_schema=True,
+        response_schema={"type": "object", "required": fields,
+                         "properties": {field: {"type": "string"} for field in fields}},
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
-            "Türkçe spor editörüsün. Soruyu üç farklı biçimde yanıtla. Her satır 10–20 kelimelik "
+            "Türkçe spor editörüsün. Soruyu üç farklı biçimde yanıtla. Her JSON alanı 10–20 kelimelik "
             "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
             "Yalnızca verilen istatistiği açıkla, sayıları rakamla ve eksiksiz aktar. "
-            "İlk cümleye takım adıyla, ikinciye sayıyla, üçüncüye maçın belirleyici koşuluyla başla. "
+            "takim alanında takım adını, veri alanında sayıyı, kosul alanında seçimin koşulunu öne al. "
             "Doğal, yalın Türkçe kullan. Yüklemleri değiştir. İstatistikten sonuca git. "
             "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
-            "Başlık, madde işareti ve numara olmadan üç ayrı satır yaz."
+            "Başlık, madde işareti ve sıra numarası kullanma."
         ),
     )
+    payload = _parse_coupon_response(raw)
+    if not isinstance(payload, dict) or set(payload) != set(fields) or not all(
+        isinstance(payload[field], str) for field in fields
+    ):
+        raise ValueError("NVIDIA üç ayrı gerekçe alanı döndürmedi.")
+    return [payload[field] for field in fields]
 
 
 def _complete_nvidia_coupons(
@@ -2134,14 +2144,14 @@ def _complete_nvidia_coupons(
         replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
         for (ref, candidate, facts, _), reply in zip(jobs, replies):
             try:
-                value = reply.result()
-            except MatchAnalysisAIError as exc:
+                alternatives = reply.result()
+            except (MatchAnalysisAIError, ValueError) as exc:
                 raise ValueError(f"{ref} için NVIDIA gerekçe yazamadı. {exc}") from exc
             other_names = team_names.difference(candidate["match"].split(" – "))
             # Choose only verbatim prose from this pick's single writing response.
             # No repair prompt, local template or replacement selection.
             issue = "NVIDIA seçim gerekçesi göndermedi."
-            for line in (value or "").splitlines():
+            for line in alternatives:
                 if not line.strip():
                     continue
                 try:
