@@ -201,6 +201,9 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
         home = ctx["Maç"].split(" – ")[0]
         side = 0 if "1" in home else 1
         if "2,5" in ctx["Seçim"]:
+            facts = ctx["gerekce_1"]["İstatistik"]
+            if "toplam en az 3 gol" in facts:
+                return [f"{home} maçında toplam en az 3 gol çıkma olasılığı {facts['toplam en az 3 gol']} olarak hesaplandı."]
             side += 2
         texts = [
             'Takım 1 için galibiyet olasılığı %50,0, beraberlik olasılığı ise %30,0.',

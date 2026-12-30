@@ -4,7 +4,7 @@ import pytest
 
 from app.coupon_evidence import (
     checked_coupon_reason, coupon_evidence, nvidia_match_facts, reason_pattern, repeated_pattern, writing_focus,
-    writing_plan, evidence_angle,
+    writing_plan, evidence_angle, pair_writing_plans,
 )
 from app.coupon_results import describe_coupon_market
 
@@ -322,6 +322,34 @@ def test_team_and_match_means_are_the_same_argument():
     assert keys == ["goal_mean", "goal_mean"]
 
 
+def test_plan_first_sources_together_for_coupons_109_and_110():
+    def no_draw(fixture, home, away, draw, form):
+        h, a = fixture.split(" – ")
+        return ({"match": fixture, "market": "12", "settlement": {"kind": "double_chance", "outcome": "12"}},
+                {h + " galibiyeti": home, a + " galibiyeti": away, "maçın berabere bitme olasılığı": draw} | form)
+
+    def total(fixture, line, direction, mean, probability, form):
+        return ({"match": fixture, "market": f"{line} gol {direction}",
+                 "settlement": {"kind": "total_goals", "line": line, "outcome": direction}},
+                {"Maç toplamı beklenen gol": mean, "seçimin gerçekleşme olasılığı": probability} | form)
+
+    picks = [
+        no_draw("Crystal Palace – Bournemouth", "%43,9", "%32,9", "%23,2", {}),
+        no_draw("Estoril – Alverca", "%27,3", "%48,4", "%24,3", {"Son maçlarda Estoril berabere kalmadı": "4/5"}),
+        total("Fulham – Arsenal", 3.5, "alt", "3,05", "%63,5", {}),
+        total("Dundee Utd – Celtic", 2.5, "üst", "3,25", "%63,1",
+              {"Son maçlarda Celtic maçlarında toplam en az 3 gol oldu": "4/5"}),
+    ]
+    counts = {}
+    original = [writing_plan(candidate, facts, counts) for candidate, facts in picks]
+    assert [evidence_angle(s[0]) for _, s in original] == ["outcomes", "form", "goal_mean", "goal_mean"]
+    plans = pair_writing_plans(picks, 2)
+    assert len({evidence_angle(s[0]) for _, s in plans}) == 4
+    for (brief, sources), (old, previous) in zip(plans, original):
+        for rank, source in enumerate(sources, 1):
+            assert brief[f"gerekce_{rank}"] == old[f"gerekce_{previous.index(source) + 1}"]
+
+
 def test_no_draw_can_be_explained_from_the_draw_mass_without_picking_a_side():
     data = reasons("12")
     candidate = {"match": "QPR – Swansea", "market": "12",
@@ -334,6 +362,15 @@ def test_no_draw_can_be_explained_from_the_draw_mass_without_picking_a_side():
     assert checked_coupon_reason(valid, candidate, risk) == valid
     with pytest.raises(ValueError):
         checked_coupon_reason(valid.replace("beraberlik", "QPR galibiyeti"), candidate, risk)
+
+
+def test_unbroken_no_draw_streak_is_written_as_a_negative():
+    c = {"match": "Newcastle – Nottingham Forest", "market": "12",
+         "settlement": {"kind": "double_chance", "outcome": "12"}}
+    brief, sources = writing_plan(c, {"Son maçlarda Newcastle berabere kalmadı": "5/5"}, {})
+    assert "son 5 maçının hiçbirinde" in brief["Soru"]
+    text = "Newcastle son 5 maçının hiçbirinde berabere kalmadı."
+    assert checked_coupon_reason(text, c, sources[0]) == text
 
 
 def test_double_chance_forecast_is_not_a_completed_result():
