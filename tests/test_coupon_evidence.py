@@ -111,7 +111,7 @@ def test_hearts_team_name_in_turkish_reason():
     assert checked_coupon_reason(reason, candidate, {"Maç toplamı beklenen gol": "3,79"}) == reason
 
 
-@pytest.mark.parametrize("frequency", ["%80", "yüzde 80", "son 5 maçının 4’ünde", "4/5"])
+@pytest.mark.parametrize("frequency", ["%80", "yüzde 80", "son 5 maçının 4’ünde", "son 5 karşılaşmasının 4’ünde", "4/5"])
 def test_verified_form_is_independent_of_notation(frequency):
     candidate = {"market": "2,5 gol üst", "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}
     facts = {"Son maçlarda Hearts maçlarında toplam en az 3 gol oldu": "4/5"}
@@ -226,6 +226,16 @@ def test_double_chance_needs_both_figures_and_the_right_direction_of_inference()
         checked_coupon_reason("Motherwell'in %33,3 galibiyet olasılığı puan alma şansına işaret ediyor.", candidate, facts)
     valid = "Motherwell'in %33,3 galibiyet şansına %26,7 beraberlik olasılığı da ekleniyor."
     assert checked_coupon_reason(valid, candidate, facts) == valid
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason("Motherwell galibiyeti %33,3 ve beraberlik %26,7 oranında puan alabilir.", candidate, facts)
+
+
+def test_matching_endings_with_different_subjects():
+    earlier = reason_pattern("Estoril ve Alverca maçının 2,84 gol beklentisi 3,5 sınırının altında kalıyor.",
+                             "Estoril – Alverca")
+    later = reason_pattern("Nottingham Forest'in 1,18 beklenen golü Newcastle karşılaşmasında 1,5 sınırının altında kalıyor.",
+                           "Newcastle – Nottingham Forest")
+    assert repeated_pattern(later, [earlier])
 
 
 def test_focus_varies_by_measured_form_and_available_statistics():
