@@ -263,6 +263,12 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         question = f"Sonuçları 'son {games} maçının {frequency}' çekimiyle açıkla. "
         if rule.get("kind") == "total_goals":
             question += "İki takımın gollerini birlikte sayıyoruz. Her cümlede 'toplam' sözcüğüyle maçtaki gol sayısını anlat."
+        elif label.endswith(" kazanamadı"):
+            club = facts["Olay"].removesuffix(" kazanamadı")
+            question += (
+                f"Her cümlede {club} adını ve galibiyet alamadığını belirt. "
+                "Bu serinin rakibin puan alma şansı açısından anlamı nedir? Rakibi adıyla an."
+            )
         else:
             question += "Hangi takımın ne yaptığını belirt. Yalnızca verilen istatistiği açıkla."
     elif "gol beklentisi ve pazar sınırı" in facts:
@@ -417,7 +423,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                     clause = re.split(r"[,;.!?]", reason[mention.end():], maxsplit=1)[0]
                     for team in others:
                         clause = re.split(re.escape(team), clause, flags=re.I)[0]
-                    if re.search(r"\b(?:yenilme|mağlup olma|kaybetme)", clause, re.I):
+                    if re.search(r"\b(?:yenilme|mağlup olma|kaybetme|yenilgi almad|mağlubiyet almad)", clause, re.I):
                         raise ValueError("Galibiyetsiz seri yenilmezlik olarak anlatılamaz.")
         side = rule.get("outcome")
         other = {"1X": "X2", "X2": "1X"}.get(side)
