@@ -2063,13 +2063,13 @@ def _write_nvidia_reason(
         extra_body=provider.get("extra_body"), max_output_tokens=350,
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
-            "Türkçe spor editörüsün. Aynı seçim için üç bağımsız gerekçe yaz. Her satır tek başına "
-            "anlaşılır, doğal Türkçeyle yazılmış 12–25 kelimelik bir cümle olsun. "
-            "Üçünde de takım adı ve verilen istatistiğin tüm sayıları rakamla yer alsın. "
-            "İlkinde takımın performansını, ikincide sayısal bulguyu, üçüncüde seçimin koşulunu öne al. "
-            "Özneleri, cümle kuruluşunu ve yüklemleri değiştir. Maç yerine oyun deme. "
-            "Genel destek ifadeleriyle bitirme. Yalnız verilen verileri yorumla, kesinlik iddia etme. "
-            "Ekleri ve anlamı denetle. Başlık, madde işareti ve numara olmadan üç ayrı satır yaz."
+            "Türkçe spor editörüsün. Soruyu üç farklı biçimde yanıtla. Her satır 10–20 kelimelik "
+            "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
+            "Yalnızca verilen istatistiği açıkla, sayıları rakamla ve eksiksiz aktar. "
+            "İlk cümleye takım adıyla, ikinciye sayıyla, üçüncüye maçın belirleyici koşuluyla başla. "
+            "Doğal, yalın Türkçe kullan. Yüklemleri değiştir. İstatistikten sonuca git. "
+            "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
+            "Başlık, madde işareti ve numara olmadan üç ayrı satır yaz."
         ),
     )
 
@@ -2148,6 +2148,12 @@ def _complete_nvidia_coupons(
                     reason = checked_coupon_reason(line, candidate, facts)
                 except ValueError as exc:
                     issue = str(exc)
+                    continue
+                if candidate["settlement"] and " – " in candidate["match"] and not any(
+                    re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I)
+                    for name in candidate["match"].split(" – ")
+                ):
+                    issue = "Gerekçede maçtaki takımlardan birinin adı bulunmalı."
                     continue
                 if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", reason, re.I) for name in other_names):
                     issue = "Gerekçede başka bir maçtan takım var."

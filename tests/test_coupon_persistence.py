@@ -203,10 +203,10 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
         if "2,5" in ctx["Seçim"]:
             side += 2
         return [
-            'Modelde ev sahibi galibiyetinin %50,0 olması çifte şansı destekliyor.',
+            'Takım 1 için galibiyet olasılığı %50,0, beraberlik olasılığı ise %30,0.',
             'Takım 2 lehine 2-1 senaryosu ev sahibinin yenilmezliğiyle uyumlu.',
-            'Modeldeki 2-1 skor senaryosu toplam golün 2,5 üstünde kalmasını destekliyor.',
-            'Ev sahibinin 2-1 galip gelmesi durumunda en az 3 gol şartı karşılanır.',
+            'Takım 1 için 2-1 skor senaryosu toplam golün 2,5 üstünde kalmasını destekliyor.',
+            'Takım 2 sahasında 2-1 galip gelirse en az 3 gol şartı karşılanır.',
         ][side]
 
     monkeypatch.setattr(main, "load_recent_coupon_reasons", lambda teams: [])
@@ -236,10 +236,12 @@ render_auto_coupon(matches, analyses, teams, date(2099,1,1))
     app.button[0].click().run()
     assert "NVIDIA offline" in app.error[0].value and len(submissions) == 1
     app.button[0].click().run()
-    assert not app.exception and not app.error and app.success
+    assert not app.exception and not app.error and app.success, [e.value for e in app.error]
     assert calls == ["GOOGLE_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY"]
     assert any("ilk seçim yanıtı doğrulandı" in caption.value for caption in app.caption)
-    assert submissions[1]["coupons"][0]["picks"][0]["reason"].startswith("Modelde ev sahibi")
+    assert submissions[1]["coupons"][0]["picks"][0]["reason"] == (
+        "Takım 1 için galibiyet olasılığı %50,0, beraberlik olasılığı ise %30,0."
+    )
     assert submissions[1]["ai_model"] == f"NVIDIA NIM: {NVIDIA_MODEL}"
     assert submissions[0]["request_id"] != submissions[1]["request_id"]
 

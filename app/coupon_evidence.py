@@ -258,11 +258,11 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                  "Olayın görüldüğü maç sayısı": hits}
         # At the 75% floor partial runs can only be 3/4 or 4/5.
         frequency = "tamamında" if hits == games else f"{hits}’ünde"
-        question = (
-            "Takımın son maçlarında ne oldu, bu eğilim seçimi nasıl açıklıyor? "
-            f"Takımın adından sonra 'son {games} maçının {frequency}' çekimini kullanabilirsin. "
-            "Maç toplamını tek takımın attığı gol sayısıyla karıştırma."
-        )
+        question = f"Sonuçları 'son {games} maçının {frequency}' çekimiyle açıkla. "
+        if rule.get("kind") == "total_goals":
+            question += "İki takımın gollerini birlikte sayıyoruz. Her cümlede 'toplam' sözcüğüyle maçtaki gol sayısını anlat."
+        else:
+            question += "Hangi takımın ne yaptığını belirt. Yalnızca verilen istatistiği açıkla."
     elif "gol beklentisi ve pazar sınırı" in facts:
         expectation = next(v for k, v in facts.items() if k.endswith("beklenen gol"))
         question = (
@@ -273,10 +273,10 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
     elif topic.startswith("iki takım"):
         question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
     elif topic.startswith("çifte şans"):
-        first, second = facts.values()
         question = (
-            f"{first} ile {second} olasılıkları hangi takımın puan almasını destekliyor? "
-            "Her iki yüzdeyi de neye ait olduğunu belirterek yaz."
+            "Takımın puan alabileceği iki sonucu ayrı yüzdeleriyle anlat. "
+            "Takım adını galibiyet yüzdesiyle birlikte yaz, beraberlik yüzdesini de açıkça belirt. "
+            "Seçim adını tekrar etme."
         )
         if rule.get("outcome") == "12":
             question = "İki galibiyet olasılığı beraberlik dışındaki seçimi nasıl destekliyor?"
@@ -334,7 +334,8 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         raise ValueError("Gerekçe tek bir düz cümle olmalı.")
     if re.search(
         r"\b(?:maçta|maçında|karşılaşmada|karşılaşmasında)\s+(?:\d+|üç|dört|beş)['’‘]?[ıiuü]nd[ae]\b"
-        r"|\boyunlarında\b|\bbu tercih doğrudan bu istatistiğe\b"
+        r"|\boyun\w*\b|\bbu tercih doğrudan bu istatistiğe\b"
+        r"|\b(?:seçimi|tercihi)\b.*\b(?:olasılığ|ihtimal|değerlendirilme)\w*.*\bdestekle"
         r"|\b(maç|gol|takım|için|ve|bu)\s+\1\b",
         text,
     ):
@@ -355,10 +356,16 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         if "bozan" not in label and "pazar sınırı" not in label:
             support.update(numbers)
     rule = candidate.get("settlement") or {}
+    cited = _figures(reason)
+    if rule.get("kind") == "total_goals" and any(k.startswith("Son maçlarda ") for k in facts):
+        if re.search(r"\b(?:attı\w*|yedi\w*|kaydetti\w*|gol buldu\w*)\b", text):
+            raise ValueError("Maçtaki toplam gol sayısı tek takımın golü gibi anlatılamaz.")
+    if rule.get("kind") == "double_chance" and any(k.endswith("galibiyeti") for k in facts):
+        if not all(_figures(v) <= cited for k, v in facts.items() if k == "beraberlik" or k.endswith("galibiyeti")):
+            raise ValueError("Çifte şansın iki sonucunu da yüzdeleriyle belirtmek gerekir.")
     if rule.get("kind") in ("total_goals", "team_goals") and "line" in rule:
         threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
         allowed.add(str(threshold))
-    cited = _figures(reason)
     # An unbroken streak may also be expressed as "son beş maçtır" or
     # "son 5 karşılaşmada". Do not accept a partial run as a perfect one.
     for label, ratio in facts.items():
