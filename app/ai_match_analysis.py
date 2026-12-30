@@ -20,7 +20,7 @@ import pandas as pd
 import requests
 
 from app.commentary_language import turkish_commentary, turkish_input_labels
-from app.coupon_evidence import checked_coupon_reason, reason_pattern, repeated_pattern, writing_plan
+from app.coupon_evidence import checked_coupon_reason, evidence_angle, reason_pattern, repeated_pattern, writing_plan
 from app.coupon_results import coupon_total_odds
 from app.market_mapping import full_time_market
 from config.nvidia import NVIDIA_API_URL, NVIDIA_REASON_MODEL
@@ -2078,8 +2078,9 @@ def _write_nvidia_reason(
             "Girdide gerekce_1, gerekce_2 ve gerekce_3 varsa her alan için yalnız o alanın sorusunu "
             "kendi istatistiğiyle yanıtla. Tek soru varsa üç ayrı anlatım kullan. "
             "Her alan tek başına okunacak. Sayıları alanlar arasında paylaştırma. "
-            "İlk cümlede takım adını, sonuncuda sayısal bulguyu öne al. "
-            "Doğal, yalın Türkçe kullan. Yüklemleri değiştir. İstatistikten sonuca git. "
+            "Her cümlede o maçı ayırt eden bulguyu öne çıkar. Veri etiketlerini cümleye yapıştırma. "
+            "Doğal, yalın Türkçe kullan. Takım adlarına gereken ekleri getir, yüklemleri değiştir. "
+            "Gereksiz 'olarak değerlendirilebilir' ve 'olarak tahmin edilir' kalıplarından kaçın. "
             "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
             "Ondalık sayılarda virgül kullan. Yalnız cümlenin sonunda tek nokta kullan. "
             "Başlık, madde işareti ve sıra numarası kullanma."
@@ -2093,33 +2094,53 @@ def _write_nvidia_reason(
     return [payload[field] for field in fields]
 
 
-def _distinct_reasons(options: list[list[tuple[int, str, tuple[str, ...]]]]) -> dict[int, tuple[int, str]]:
+def _distinct_reasons(
+    options: list[list[tuple[int, str, tuple[str, ...]]]],
+    angles: dict[tuple[int, int], str] | None = None,
+) -> dict[int, tuple[int, str]]:
     """Find a compatible set within the first replies, never rerolling a pick."""
+    angles = angles or {}
+    # Options are ordered balanced then mixed, with equal numbers of picks.
+    legs = len(options) // 2
+
+    def conflict(index, rank, other, other_rank, scope):
+        angle = angles.get((index, rank))
+        if not angle or angle != angles.get((other, other_rank)):
+            return False
+        same_coupon = (index < legs) == (other < legs)
+        # Two paraphrases comparing a match mean with the betting line
+        # must never explain both legs of one coupon (e.g. coupon 104).
+        return scope == "pair" or (same_coupon and (scope == "coupon" or angle == "match_mean"))
+
     # There are at most three alternatives per pick. Resolve the most
     # constrained pick first, then prune conflicts before exploring a branch.
-    def assign(remaining):
+    def assign(remaining, scope):
         if not remaining:
             return {}
         index = min(remaining, key=lambda i: len(remaining[i]))
         tried = set()
         for rank, reason, pattern in remaining[index]:
             rest = {
-                i: [option for option in choices if not repeated_pattern(option[2], [pattern])]
+                i: [option for option in choices if not conflict(index, rank, i, option[0], scope)
+                    and not repeated_pattern(option[2], [pattern])]
                 for i, choices in remaining.items() if i != index
             }
             state = tuple(tuple(item[0] for item in choices) for choices in rest.values())
             if not all(rest.values()) or state in tried:
                 continue
             tried.add(state)
-            if (solution := assign(rest)) is not None:
+            if (solution := assign(rest, scope)) is not None:
                 solution[index] = rank, reason
                 return solution
         return None
 
-    selected = assign(dict(enumerate(options)))
-    if selected is None:
-        raise ValueError("Gerekçeler aynı kalıpla tekrarlanıyor. Benzersiz bir grup bulunamadı.")
-    return selected
+    # Longer coupons can have more picks than distinct sources. Keep the
+    # wording checks and the match-mean exclusion in every search.
+    for scope in (("pair", "coupon", "wording") if angles else ("wording",)):
+        selected = assign(dict(enumerate(options)), scope)
+        if selected is not None:
+            return selected
+    raise ValueError("Gerekçeler aynı kalıpla tekrarlanıyor. Benzersiz bir grup bulunamadı.")
 
 
 def _complete_nvidia_coupons(
@@ -2172,6 +2193,7 @@ def _complete_nvidia_coupons(
     # Reject incomplete or ineligible pairs before starting any writing calls.
     # Allocate the evidence only among actual picks, not discarded candidates.
     counts: dict[str, int] = {}
+    angles = {}
     jobs = []
     for variant, group in refs.items():
         for ref, candidate in zip(group, result[variant]["picks"]):
@@ -2211,12 +2233,13 @@ def _complete_nvidia_coupons(
                     issues.append("Gerekçe başka bir seçimi aynı kalıpla tekrarlıyor.")
                     continue
                 if not any(pattern == item[2] for item in choices):
+                    angles[len(options), rank] = evidence_angle(facts)
                     choices.append((rank, reason, pattern))
             if not choices:
                 issue = " ".join(dict.fromkeys(issues)) or "NVIDIA seçim gerekçesi göndermedi."
                 raise ValueError(f"{ref} ({brief['Maç']}, {candidate['market']}): {issue}")
             options.append(choices)
-    chosen = _distinct_reasons(options)
+    chosen = _distinct_reasons(options, angles)
     for index, (_, candidate, _, _) in enumerate(jobs):
         candidate["nvidia_reason_rank"], candidate["ai_reason"] = chosen[index]
     return [result["balanced"], result["mixed"]]

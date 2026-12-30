@@ -4,7 +4,7 @@ import pytest
 
 from app.coupon_evidence import (
     checked_coupon_reason, coupon_evidence, nvidia_match_facts, reason_pattern, repeated_pattern, writing_focus,
-    writing_plan,
+    writing_plan, evidence_angle,
 )
 from app.coupon_results import describe_coupon_market
 
@@ -292,6 +292,24 @@ def test_distribution_is_an_independent_source_when_recent_form_is_weak(directio
     for invalid in [text.replace(event, "gol"), text.replace(probability, "%81,2")]:
         with pytest.raises(ValueError):
             checked_coupon_reason(invalid, candidate, sources[1])
+
+
+def test_three_distinct_angles_for_a_total_with_form_and_distribution():
+    candidate = {"match": "Hibernian – ST Mirren", "market": "2,5 gol üst",
+                 "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}
+    evidence = {"Maç toplamı beklenen gol": "3,29", "seçimin gerçekleşme olasılığı": "%63,9",
+                "Son maçlarda ST Mirren maçlarında toplam en az 3 gol oldu": "4/5"}
+    brief, sources = writing_plan(candidate, evidence, {"expectation": 1})
+    assert [evidence_angle(s) for s in sources] == ["form", "match_mean", "goal_range"]
+    assert "3,29" not in str(brief["gerekce_3"])
+    assert "%63,9" in str(brief["gerekce_3"])
+    form = "ST Mirren'ın son 5 maçının 4'ünde toplam en az 3 gol çıktı."
+    assert checked_coupon_reason(form, candidate, sources[0]) == form
+    for wrong in ("Hibernian", "Hibernian ile ST Mirren"):
+        with pytest.raises(ValueError):
+            checked_coupon_reason(form.replace("ST Mirren", wrong), candidate, sources[0])
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason("Hibernian – ST Mirren maçında maç toplamı beklenen gol 3,29 ve bu sayı 2,5 üzerinde bir tahmin olarak değerlendirilebilir.", candidate, sources[1])
 
 
 def test_joint_goal_total_is_not_an_individual_scoring_claim():
