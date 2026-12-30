@@ -272,6 +272,8 @@ def test_winless_home_run_can_support_away_without_claiming_home_is_unbeaten():
     assert checked_coupon_reason(correct, selection, source) == correct
     with pytest.raises(ValueError, match="Galibiyetsiz"):
         checked_coupon_reason("Estoril son 5 maçında yenilmediği için Alverca bu maçta zorlanabilir.", selection, source)
+    with pytest.raises(ValueError, match="Galibiyetsiz"):
+        checked_coupon_reason("Estoril son 5 maçında yenilgi almadığı için Alverca bu maçta zorlanabilir.", selection, source)
 
 
 def test_different_streaks_on_one_coupon_get_different_evidence():

@@ -2057,7 +2057,7 @@ def _write_nvidia_reason(
     context: dict[str, Any], provider: dict[str, Any],
 ) -> list[str]:
     """One isolated writing request. Neither other fixtures nor odds enter it."""
-    fields = ["takim", "veri", "kosul"]
+    fields = ["gerekce_1", "gerekce_2", "gerekce_3"]
     raw = generate_match_analysis(
         context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
         provider=provider["provider"], base_url=provider["base_url"],
@@ -2070,7 +2070,7 @@ def _write_nvidia_reason(
             "Türkçe spor editörüsün. Soruyu üç farklı biçimde yanıtla. Her JSON alanı 10–20 kelimelik "
             "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
             "Yalnızca verilen istatistiği açıkla, sayıları rakamla ve eksiksiz aktar. "
-            "takim alanında takım adını, veri alanında sayıyı, kosul alanında seçimin koşulunu öne al. "
+            "gerekce_1, gerekce_2 ve gerekce_3 aynı veriyi farklı söz dizimleriyle yorumlayan üç tam cümledir. "
             "Doğal, yalın Türkçe kullan. Yüklemleri değiştir. İstatistikten sonuca git. "
             "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
             "Başlık, madde işareti ve sıra numarası kullanma."

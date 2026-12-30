@@ -31,7 +31,7 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
             assert set(ctx) == {"Maç", "Seçim", "İstatistik", "Soru"}
             assert "Türkçe" in body["messages"][0]["content"]
             index = (int(ctx["Maç"].split()[1]) - 1) * 2 + (1 if ctx["Seçim"] == "1X" else 2)
-            assert body["response_format"]["json_schema"]["schema"]["required"] == ["takim", "veri", "kosul"]
+            assert body["response_format"]["json_schema"]["schema"]["required"] == ["gerekce_1", "gerekce_2", "gerekce_3"]
             message = {"content": _writer_response(_reason(f"C{index}"))}
         else:
             assert body["response_format"]["type"] == "json_schema"
@@ -81,10 +81,10 @@ def _reason(ref):
 
 
 def _writer_response(reason):
-    return json.dumps(dict.fromkeys(["takim", "veri", "kosul"], reason))
+    return json.dumps(dict.fromkeys(["gerekce_1", "gerekce_2", "gerekce_3"], reason))
 
 
-@pytest.mark.parametrize("bad", ['{"takim":"tek"}', '{"takim":1,"veri":"x","kosul":"y"}', "1. metin\n2. metin"])
+@pytest.mark.parametrize("bad", ['{"gerekce_1":"tek"}', '{"gerekce_1":1,"gerekce_2":"x","gerekce_3":"y"}', "1. metin\n2. metin"])
 def test_writer_requires_three_separate_text_fields(monkeypatch, bad):
     monkeypatch.setattr(ai, "generate_match_analysis", lambda *args, **kwargs: bad)
     with pytest.raises(ValueError):
@@ -106,8 +106,8 @@ def test_history_is_local_and_only_first_response_prose_can_be_saved(monkeypatch
             return json.dumps(_response())
         text = _reason("C" + prompt["Maç"].split()[-1])
         if prompt["Maç"] == "Maç 2" and has_alternative:
-            return json.dumps({"takim": text, "veri": "Cardiff oyunlarında 1,10 gol beklentisi dikkat çekiyor.",
-                               "kosul": alternative})
+            return json.dumps({"gerekce_1": text, "gerekce_2": "Cardiff oyunlarında 1,10 gol beklentisi dikkat çekiyor.",
+                               "gerekce_3": alternative})
         return _writer_response(text)
 
     monkeypatch.setattr(ai, "generate_match_analysis", generate)
