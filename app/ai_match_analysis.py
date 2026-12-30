@@ -2108,9 +2108,8 @@ def _distinct_reasons(
         if not angle or angle != angles.get((other, other_rank)):
             return False
         same_coupon = (index < legs) == (other < legs)
-        # Two paraphrases comparing a match mean with the betting line
-        # must never explain both legs of one coupon (e.g. coupon 104).
-        return scope == "pair" or (same_coupon and (scope == "coupon" or angle == "match_mean"))
+        # A team mean and a match mean still make the same comparison.
+        return scope == "pair" or (same_coupon and (scope == "coupon" or angle in {"goal_mean", "goal_range"}))
 
     # There are at most three alternatives per pick. Resolve the most
     # constrained pick first, then prune conflicts before exploring a branch.

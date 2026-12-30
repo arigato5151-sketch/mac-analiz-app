@@ -300,7 +300,7 @@ def test_three_distinct_angles_for_a_total_with_form_and_distribution():
     evidence = {"Maç toplamı beklenen gol": "3,29", "seçimin gerçekleşme olasılığı": "%63,9",
                 "Son maçlarda ST Mirren maçlarında toplam en az 3 gol oldu": "4/5"}
     brief, sources = writing_plan(candidate, evidence, {"expectation": 1})
-    assert [evidence_angle(s) for s in sources] == ["form", "match_mean", "goal_range"]
+    assert [evidence_angle(s) for s in sources] == ["form", "goal_mean", "goal_range"]
     assert "3,29" not in str(brief["gerekce_3"])
     assert "%63,9" in str(brief["gerekce_3"])
     form = "ST Mirren'ın son 5 maçının 4'ünde toplam en az 3 gol çıktı."
@@ -310,6 +310,30 @@ def test_three_distinct_angles_for_a_total_with_form_and_distribution():
             checked_coupon_reason(form.replace("ST Mirren", wrong), candidate, sources[0])
     with pytest.raises(ValueError, match="anlatım"):
         checked_coupon_reason("Hibernian – ST Mirren maçında maç toplamı beklenen gol 3,29 ve bu sayı 2,5 üzerinde bir tahmin olarak değerlendirilebilir.", candidate, sources[1])
+
+
+def test_team_and_match_means_are_the_same_argument():
+    keys = []
+    for kind, subject, expected, line in [
+        ("team_goals", "Hibernian", "2,03", 1.5), ("total_goals", "Maç toplamı", "3,22", 2.5)
+    ]:
+        rule = {"kind": kind, "line": line, "outcome": "üst"}
+        keys.append(evidence_angle(nvidia_match_facts({f"{subject} beklenen gol": expected}, rule)))
+    assert keys == ["goal_mean", "goal_mean"]
+
+
+def test_no_draw_can_be_explained_from_the_draw_mass_without_picking_a_side():
+    data = reasons("12")
+    candidate = {"match": "QPR – Swansea", "market": "12",
+                 "settlement": {"kind": "double_chance", "outcome": "12"}}
+    _, sources = writing_plan(candidate, data, {})
+    risk = next(s for s in sources if evidence_angle(s) == "draw_risk")
+    probability = next(iter(risk.values()))
+    assert float(probability[1:].replace(",", ".")) + float(data["seçimin gerçekleşme olasılığı"][1:].replace(",", ".")) == 100
+    valid = f"QPR ile Swansea maçında beraberlik ihtimali {probability} olduğundan bir tarafın kazanması daha olası."
+    assert checked_coupon_reason(valid, candidate, risk) == valid
+    with pytest.raises(ValueError):
+        checked_coupon_reason(valid.replace("beraberlik", "QPR galibiyeti"), candidate, risk)
 
 
 def test_double_chance_forecast_is_not_a_completed_result():
@@ -340,6 +364,8 @@ def test_btts_needs_a_joint_claim_and_correct_team_percentages():
         checked_coupon_reason(swapped, candidate, sources[0])
     joint = "Crystal Palace ile Bournemouth maçında karşılıklı gol ihtimali %63,6 olarak hesaplanıyor."
     assert checked_coupon_reason(joint, candidate, sources[1]) == joint
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason(joint[:-1] + ", bu yüzde karşılıklı gol ifadesiyle ifade edilen olasılıktır.", candidate, sources[1])
     with pytest.raises(ValueError):
         checked_coupon_reason(joint.replace("%63,6", "%82,4"), candidate, sources[1])
 
