@@ -294,6 +294,20 @@ def test_distribution_is_an_independent_source_when_recent_form_is_weak(directio
             checked_coupon_reason(invalid, candidate, sources[1])
 
 
+def test_match_range_accepts_natural_word_order_but_not_a_team_or_wrong_bound():
+    candidate = {"market": "1,5 gol üst", "match": "Fulham – Arsenal",
+                 "settlement": {"kind": "total_goals", "line": 1.5, "outcome": "üst"}}
+    facts = {"toplam en az 2 gol": "%80,9"}
+    for phrase in ("maçında en az 2 gol çıkma", "maçında toplamda en az 2 gol atılma",
+                   "maçında toplam gol sayısının en az 2 olma"):
+        text = f"Fulham ile Arsenal {phrase} olasılığı %80,9 olarak hesaplanıyor."
+        assert checked_coupon_reason(text, candidate, facts) == text
+    for phrase in ("maçında en az 2 gol atma", "maçında en fazla 2 gol çıkma",
+                   "maçında en az 3 gol çıkma", "maçında gol çıkma"):
+        with pytest.raises(ValueError):
+            checked_coupon_reason(f"Fulham'ın Arsenal {phrase} olasılığı %80,9 olarak hesaplanıyor.", candidate, facts)
+
+
 def test_three_distinct_angles_for_a_total_with_form_and_distribution():
     candidate = {"match": "Hibernian – ST Mirren", "market": "2,5 gol üst",
                  "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}

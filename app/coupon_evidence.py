@@ -284,9 +284,11 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             frequency = "hiçbirinde"
         question = f"'{facts['Olay']}' verisini 'son {games} maçının {frequency}' ifadesiyle anlat. "
         if rule.get("kind") == "total_goals":
-            question += (
-                "Yalnızca serisi verilen takımı adıyla an. Bu takımın farklı rakiplerle oynadığı "
-                "maçlardaki toplam gol sayısını anlat. Tek takımın attığı gol sayısı değildir."
+            club, _, event = facts["Olay"].partition(" maçlarında ")
+            question = (
+                f"'{event}' bulgusunu öne al. Bu olay {club} takımının son {games} maçının {frequency} "
+                f"görüldü. Yalnız {club} adını kullan. Maç sayısını ve gol sayısını rakamla yaz. "
+                "Toplam goller farklı rakiplerle oynanan maçlara aittir."
             )
         elif rule.get("kind") == "double_chance" and rule.get("outcome") == "12":
             club = facts["Olay"].removesuffix(" berabere kalmadı")
@@ -305,8 +307,9 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
     elif topic == "gol aralığı":
         event, probability = next(iter(facts.items()))
         question = (
-            f"{candidate['match']} karşılaşmasında modelin '{event}' için verdiği {probability} "
-            "olasılığı yorumla. Takım adlarını, gol aralığını ve yüzdeyi aynen kullan."
+            f"Modelin {probability} olasılık verdiği '{event}' sonucunu anlat. "
+            f"Özne model olsun. {candidate['match']} maçının iki takımını da an. "
+            f"'{event}' ifadesini bölmeden ve rakamla yaz. Yüzdeyi aynen koru."
         )
     elif "gol beklentisi ve pazar sınırı" in facts:
         label, expectation = next((k, v) for k, v in facts.items() if k.endswith("beklenen gol"))
@@ -316,8 +319,8 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
             f"{candidate['match']} karşılaşmasında {target} {line} gol eşiğiyle karşılaştır. "
-            f"Takım adlarını, {expectation} değerini ve '{line} sınırının {direction}' ifadesini kullan. "
-            "İstatistik başlığını kopyalama. Tahmini tek bir yüklemle anlat."
+            f"Önce {line} eşiğini an. {expectation} değerinin bu eşiğin {direction} olduğunu "
+            "takım adlarıyla açıkla. İstatistik başlığını kopyalama. Tahmini tek bir yüklemle anlat."
         )
     elif topic == "beraberlik riski":
         question = (
@@ -554,8 +557,16 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
     for event in facts:
-        if event.startswith(("toplam en fazla ", "toplam en az ")) and event not in text:
-            raise ValueError("Gol aralığı ve olasılığı birlikte belirtilmeli.")
+        if event.startswith(("toplam en fazla ", "toplam en az ")):
+            # Accept natural Turkish word order, while still requiring the
+            # exact bound for the match total, never an individual club.
+            bound = re.escape(event.removeprefix("toplam ").removesuffix(" gol"))
+            interval = (
+                rf"\b(?:toplam(?:da)? {bound} gol|toplam gol sayısı(?:nın)? {bound}"
+                rf"|(?:maçta|maçında|karşılaşmada|karşılaşmasında) {bound} gol)\b"
+            )
+            if not re.search(interval, text) or re.search(r"\bgol (?:at(?!ıl)|ye|bul|kaydet)\w*", text):
+                raise ValueError("Gol aralığı ve olasılığı birlikte belirtilmeli.")
     if rule.get("kind") == "total_goals" and any(k.startswith("Son maçlarda ") for k in facts):
         for label in facts:
             if label.startswith("Son maçlarda ") and " maçlarında toplam " in label:
