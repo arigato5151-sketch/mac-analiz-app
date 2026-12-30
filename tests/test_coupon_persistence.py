@@ -204,7 +204,7 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
             side += 2
         texts = [
             'Takım 1 için galibiyet olasılığı %50,0, beraberlik olasılığı ise %30,0.',
-            'Takım 2 lehine 2-1 senaryosu ev sahibinin yenilmezliğiyle uyumlu.',
+            'Beraberliğe verilen %30,0 paya Takım 2 galibiyetinin %50,0 olasılığı da ekleniyor.',
             'Takım 1 için 2-1 skor senaryosu toplam golün 2,5 üstünde kalmasını destekliyor.',
             'Takım 2 sahasında 2-1 galip gelirse en az 3 gol şartı karşılanır.',
         ]

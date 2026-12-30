@@ -224,7 +224,9 @@ def writing_focus(
         topic = "takımın gol beklentisi" if kind == "team_goals" else "toplam gol beklentisi"
         choices.append((1, topic, expected))
     score = "seçimi destekleyen en olası skor"
-    if score in facts:
+    # A single score is only a scenario. Never discard stronger evidence
+    # just because a different fixture has already used its type of statistic.
+    if score in facts and not choices:
         choices.append((3, "olası skor senaryosu (ev sahibi önce)", {score: facts[score]}))
     if not choices:
         return "seçime özgü model verisi", base
@@ -264,11 +266,14 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         else:
             question += "Hangi takımın ne yaptığını belirt. Yalnızca verilen istatistiği açıkla."
     elif "gol beklentisi ve pazar sınırı" in facts:
-        expectation = next(v for k, v in facts.items() if k.endswith("beklenen gol"))
+        label, expectation = next((k, v) for k, v in facts.items() if k.endswith("beklenen gol"))
+        subject = label.removesuffix(" beklenen gol")
+        line = _number(rule["line"])
+        direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
-            f"{expectation} gol beklentisini seçimdeki sınırla karşılaştır. İki sayıyı da yaz. "
-            "Beklentinin takıma mı maçın toplamına mı ait olduğunu açıkça belirt. "
-            "Cümleye maçın adını ve 'maçında' sözcüğünü sıralayarak başlama."
+            f"{subject} için gol beklentisini sınırla karşılaştır. Her cümlede {expectation} ve {line} "
+            f"sayılarının ikisini de rakamla yaz. Beklentinin sınırın {direction} kaldığını belirt. "
+            "Maç toplamı söz konusuysa iki takımın da adını yaz."
         )
     elif topic.startswith("iki takım"):
         question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
@@ -281,7 +286,8 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         if rule.get("outcome") == "12":
             question = "İki galibiyet olasılığı beraberlik dışındaki seçimi nasıl destekliyor?"
     elif topic.startswith("olası skor"):
-        question = "Bu olası skor hangi durumda tercihi destekler?"
+        question = (f"Her cümlede {facts['seçimi destekleyen en olası skor']} skorunu rakamla yaz. "
+                    "Bu skorun seçimle nasıl örtüştüğünü koşullu anlat.")
     else:
         question = "Bu veri maçtaki tercihi neden destekliyor?"
     return {"Maç": candidate["match"], "Seçim": market, "İstatistik": facts, "Soru": question}

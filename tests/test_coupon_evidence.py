@@ -241,6 +241,21 @@ def test_focus_varies_by_measured_form_and_available_statistics():
     assert writing_focus(weak, rule, {})[1] == forecast
 
 
+def test_prior_fixtures_do_not_displace_team_expectation_with_a_single_score():
+    from app.coupon_evidence import writing_brief
+
+    rule = {"kind": "team_goals", "line": 1.5, "outcome": "alt", "side": "away"}
+    candidate = {"match": "Newcastle – Nottingham Forest", "market": "Nottingham Forest 1,5 gol alt",
+                 "settlement": rule}
+    score = {"seçimi destekleyen en olası skor": "1-1"}
+    data = score | {"Nottingham Forest beklenen gol": "1,18", "Son maçlarda Newcastle en fazla 1 gol yedi": "4/5"}
+    topic, facts = writing_focus(data, rule, {"recent": 1, "expectation": 1})
+    question = writing_brief(candidate, topic, facts)["Soru"]
+    assert all(s in question for s in ("Nottingham Forest", "1,18", "1,5", "altında"))
+    assert "1-1" not in str(facts)
+    assert writing_focus(score, rule, {})[1] == score
+
+
 def test_quoted_threshold_is_not_itself_a_statistical_justification():
     rule = {"kind": "total_goals", "line": 2.5, "outcome": "üst"}
     facts = nvidia_match_facts({"Maç toplamı beklenen gol": "3,11"}, rule)
