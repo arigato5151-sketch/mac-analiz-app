@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -32,6 +33,9 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
             assert "Türkçe" in body["messages"][0]["content"]
             index = (int(ctx["Maç"].split()[1]) - 1) * 2 + (1 if ctx["Seçim"] == "1X" else 2)
             assert body["response_format"]["json_schema"]["schema"]["required"] == ["gerekce_1", "gerekce_2", "gerekce_3"]
+            for field in body["response_format"]["json_schema"]["schema"]["properties"].values():
+                assert re.fullmatch(field["pattern"], "Beklenti 3,05 golle sınırın altında kalıyor.")
+                assert not re.fullmatch(field["pattern"], "İlk cümle. İkinci cümle.")
             message = {"content": _writer_response(_reason(f"C{index}"))}
         else:
             assert body["response_format"]["type"] == "json_schema"

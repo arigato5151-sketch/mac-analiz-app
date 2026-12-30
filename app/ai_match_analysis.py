@@ -2058,13 +2058,18 @@ def _write_nvidia_reason(
 ) -> list[str]:
     """One isolated writing request. Neither other fixtures nor odds enter it."""
     fields = ["gerekce_1", "gerekce_2", "gerekce_3"]
+    sentence = {"type": "string"}
+    # Keep punctuation in official names possible. Otherwise constrain the
+    # writer at decoding time too, before the independent prose checks.
+    if not re.search(r"[.!?]", context.get("Maç", "")):
+        sentence["pattern"] = r"^[^.!?\r\n]+\.$"
     raw = generate_match_analysis(
         context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
         provider=provider["provider"], base_url=provider["base_url"],
         extra_body=provider.get("extra_body"), max_output_tokens=512,
         json_mode=True, strict_json_schema=True,
         response_schema={"type": "object", "required": fields,
-                         "properties": {field: {"type": "string"} for field in fields}},
+                         "properties": {field: sentence for field in fields}},
         request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
         instructions_override=(
             "Türkçe spor editörüsün. Her JSON alanı 10–24 kelimelik "
@@ -2076,6 +2081,7 @@ def _write_nvidia_reason(
             "İlk cümlede takım adını, sonuncuda sayısal bulguyu öne al. "
             "Doğal, yalın Türkçe kullan. Yüklemleri değiştir. İstatistikten sonuca git. "
             "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
+            "Ondalık sayılarda virgül kullan. Yalnız cümlenin sonunda tek nokta kullan. "
             "Başlık, madde işareti ve sıra numarası kullanma."
         ),
     )

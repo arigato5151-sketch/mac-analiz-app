@@ -287,19 +287,27 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             )
         else:
             question += "Hangi takımın ne yaptığını belirt. Yalnızca verilen istatistiği açıkla."
+    elif topic == "gol aralığı":
+        event, probability = next(iter(facts.items()))
+        question = (
+            f"{candidate['match']} karşılaşmasında modelin '{event}' için verdiği {probability} "
+            "olasılığı yorumla. Takım adlarını, gol aralığını ve yüzdeyi aynen kullan."
+        )
     elif "gol beklentisi ve pazar sınırı" in facts:
         label, expectation = next((k, v) for k, v in facts.items() if k.endswith("beklenen gol"))
         subject = label.removesuffix(" beklenen gol")
         line = _number(rule["line"])
         direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
-            f"{subject} için gol beklentisini sınırla karşılaştır. Bu cümlede {expectation} ve {line} "
-            f"sayılarının ikisini de rakamla yaz. Beklentinin sınırın {direction} kaldığını belirt. "
-            "Maç toplamı söz konusuysa iki takımın da adını yaz. "
-            "Sayıları hangi takıma veya maç toplamına ait olduklarıyla birlikte belirt."
+            f"{candidate['match']} karşılaşmasında {subject} için beklenen gol sayısını sınırla karşılaştır. "
+            f"Cümlede takım adları, {expectation} ve {line} sayıları ile '{direction}' sözcüğü yer alsın. "
+            "Beklentiyi bir tahmin olarak anlat."
         )
     elif topic.startswith("iki takım"):
-        question = "İki takımın da gol bulma olasılıkları bu tercihi nasıl destekliyor?"
+        question = (
+            "Her iki takımın adını ve kendi gol atma yüzdesini aynı cümlede ver. "
+            "Bu olasılıklar karşılıklı gol açısından ne ifade ediyor?"
+        )
     elif topic.startswith("çifte şans"):
         pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
         question = (
@@ -329,6 +337,17 @@ def writing_plan(
     # fields. A lone hypothetical score must not displace measured evidence.
     remaining = {k: v for k, v in evidence.items() if k not in primary and "skor" not in k}
     second_topic, secondary = writing_focus(remaining, rule, {})
+    if (
+        second_topic == "seçime özgü model verisi" and rule and rule.get("kind") == "total_goals"
+        and rule.get("outcome") in ("alt", "üst") and "line" in rule
+        and rule["line"] % 1 == 0.5 and "seçimin gerçekleşme olasılığı" in remaining
+    ):
+        # The score matrix already measures this exact half-goal event.
+        # The mean alone does not say how often the total stays in that range.
+        under = rule["outcome"] == "alt"
+        goals = int(rule["line"]) + int(not under)
+        event = f"toplam {'en fazla' if under else 'en az'} {goals} gol"
+        second_topic, secondary = "gol aralığı", {event: remaining["seçimin gerçekleşme olasılığı"]}
     if second_topic == "seçime özgü model verisi" or not secondary:
         return brief, [primary] * 3
     other = writing_brief(candidate, second_topic, secondary)
@@ -410,8 +429,14 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
             support.update(numbers)
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
+    for event in facts:
+        if event.startswith(("toplam en fazla ", "toplam en az ")) and event not in text:
+            raise ValueError("Gol aralığı ve olasılığı birlikte belirtilmeli.")
     if rule.get("kind") == "total_goals" and any(k.startswith("Son maçlarda ") for k in facts):
-        if re.search(r"\b(?:attı\w*|yedi\w*|kaydetti\w*|gol buldu\w*)\b", text):
+        individual = re.sub(
+            r"\b(?:iki takımın|(?:ile|ve) rakip takımın) attığı toplam gol\b", "toplam gol", text
+        )
+        if re.search(r"\b(?:attı\w*|yedi\w*|kaydetti\w*|gol buldu\w*)\b", individual):
             raise ValueError("Maçtaki toplam gol sayısı tek takımın golü gibi anlatılamaz.")
     if rule.get("kind") == "double_chance" and any(k.endswith("galibiyeti") for k in facts):
         outcomes = {k: v for k, v in facts.items() if k == "beraberlik" or k.endswith("galibiyeti")}
@@ -459,7 +484,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
             r"\bgol(?: atma)? (?:ihtimali|olasılığı|şansı) (?:çok )?(?:az|düşük|zayıf)", text
         ) and not re.search(r"\b(?:ikinci|iki|2) gol", text):
             raise ValueError("Takım 1,5 alt için ilk golün olasılığı çıkarılamaz.")
-        below = r"\b(?:alt(?:ı\w*|ta|tan)?|aşağı\w*|düşük\w*|az|aşmıyor|aşmadı\w*|geçmiyor)\b|<"
+        below = r"\b(?:alt(?:ı\w*|ta|tan)?|aşağı\w*|düşük\w*|az|aşmıyor|aşmadı\w*|geçmiyor|aşmaz|geçmez|gerisinde|aşmay\w*)\b|<"
         above = r"\b(?:üst(?:ü\w*|te|ten)?|üzeri\w*|yüksek\w*|fazla|aştı\w*|aşar|aşıyor|geçti\w*|geçiyor)\b|>"
         opposite = above if under else below
         # "en fazla 3" supports under 3.5; "en az 3" supports over 2.5.

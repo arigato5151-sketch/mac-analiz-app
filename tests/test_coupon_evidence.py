@@ -276,6 +276,33 @@ def test_alternate_measured_evidence_does_not_add_speculative_scores():
     assert "1-1" not in str(brief)
 
 
+@pytest.mark.parametrize(("direction", "line", "expected", "event", "probability"), [
+    ("alt", 3.5, "3,05", "toplam en fazla 3 gol", "%63,5"),
+    ("üst", 2.5, "3,25", "toplam en az 3 gol", "%63,1"),
+])
+def test_distribution_is_an_independent_source_when_recent_form_is_weak(direction, line, expected, event, probability):
+    candidate = {"match": "Fulham – Arsenal", "market": f"{line} gol {direction}",
+                 "settlement": {"kind": "total_goals", "line": line, "outcome": direction}}
+    evidence = {"Maç toplamı beklenen gol": expected, "seçimin gerçekleşme olasılığı": probability}
+    brief, sources = writing_plan(candidate, evidence, {})
+    assert sources[1] == {event: probability}
+    assert sources[0] == sources[2] and probability not in str(brief["gerekce_1"])
+    text = f"Fulham ile Arsenal maçında {event} çıkma olasılığı {probability} olarak hesaplanıyor."
+    assert checked_coupon_reason(text, candidate, sources[1]) == text
+    for invalid in [text.replace(event, "gol"), text.replace(probability, "%81,2")]:
+        with pytest.raises(ValueError):
+            checked_coupon_reason(invalid, candidate, sources[1])
+
+
+def test_joint_goal_total_is_not_an_individual_scoring_claim():
+    candidate = {"market": "2,5 gol üst", "settlement": {"kind": "total_goals", "line": 2.5, "outcome": "üst"}}
+    facts = {"Son maçlarda Celtic maçlarında toplam en az 3 gol oldu": "4/5"}
+    text = "Son 5 maçın 4’ünde Celtic ile rakip takımın attığı toplam gol sayısı en az 3 olmuştur."
+    assert checked_coupon_reason(text, candidate, facts) == text
+    with pytest.raises(ValueError, match="tek takımın"):
+        checked_coupon_reason(text.replace("Celtic ile rakip takımın", "Celtic'in"), candidate, facts)
+
+
 def test_focus_varies_by_measured_form_and_available_statistics():
     counts = {}
     rule = {"kind": "team_goals", "line": 1.5, "outcome": "üst"}
