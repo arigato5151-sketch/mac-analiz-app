@@ -249,6 +249,16 @@ def test_complete_series_first_draft_requires_correct_genitive():
     assert not re.fullmatch(complete["pattern"], line[:-1] + " ve beraberlik olmadı.")
 
 
+def test_streak_can_be_avoided_only_with_alternative_evidence():
+    prior = [("takımadı", "son", "sayı", "maçının", "tamamında", "yenilmedi")]
+    pick = {"settlement": {"kind": "double_chance", "outcome": "1X"}}
+    form = {"Son maçlarda Millwall yenilmedi": "5/5"}
+    data = {"Millwall galibiyeti": "%44,8", "beraberlik": "%25,5"}
+    assert ai._fresh_evidence(pick, form, prior) == form
+    assert ai._fresh_evidence(pick, form | data, []) == form | data
+    assert ai._fresh_evidence(pick, form | data, prior) == data
+
+
 def test_previous_patterns_change_the_request_without_disclosing_past_reasons():
     prior = [("sayı", "olasılıkla", "özel"), ("takımadı", "galibiyeti", "sayı", "ve", "beraberlik", "sayı")]
     brief = {"gerekce_1": {"İstatistik": {"toplam en fazla 3 gol": "%71,0"}}}

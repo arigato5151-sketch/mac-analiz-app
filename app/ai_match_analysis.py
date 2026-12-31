@@ -2220,6 +2220,24 @@ def _distinct_reasons(
     raise ValueError("Gerekçeler aynı kalıpla tekrarlanıyor. Benzersiz bir grup bulunamadı.")
 
 
+def _fresh_evidence(candidate, facts, previous_patterns):
+    """Skip a saturated streak prompt when the matrix provides independent support."""
+    if not any("son" in p and "sayı" in p and any(w.startswith("maç") for w in p)
+               for p in previous_patterns):
+        return facts
+    rule = candidate.get("settlement") or {}
+    if rule.get("kind") == "double_chance" and "beraberlik" in facts:
+        alternative = any(k.endswith(" galibiyeti") for k in facts)
+    elif rule.get("kind") in ("total_goals", "team_goals"):
+        alternative = any(k.endswith("beklenen gol") for k in facts)
+    else:
+        alternative = False
+    if not alternative:
+        return facts
+    return {k: v for k, v in facts.items()
+            if not (k.startswith("Son maçlarda ") and v in ("3/3", "4/4", "5/5"))}
+
+
 def _vary_repeated_brief(context, previous_patterns):
     """Change the question before generation, without sharing stored prose."""
     first = context.get("gerekce_1", context)
@@ -2319,7 +2337,10 @@ def _complete_nvidia_coupons(
     angles = {}
     picks = [(ref, candidate) for variant, group in refs.items()
              for ref, candidate in zip(group, result[variant]["picks"])]
-    plans = pair_writing_plans([(candidate, evidence[ref]) for ref, candidate in picks], legs)
+    plans = pair_writing_plans([
+        (candidate, _fresh_evidence(candidate, evidence[ref], previous_patterns))
+        for ref, candidate in picks
+    ], legs)
     for context, _ in plans:
         _vary_repeated_brief(context, previous_patterns)
     jobs = [(ref, candidate, sources, context)
