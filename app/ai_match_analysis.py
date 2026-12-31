@@ -2082,7 +2082,7 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
         if context.get("gerekce_1", context).get("Yüzde konumu") == "model":
             return {"type": "string", "pattern": (
-                r"^Model[^.!?%\r\n]{1,110} " + next(iter(facts)) + r" [^.!?%\r\n]{1,35} "
+                r"^Model[^.!?%\r\n]{1,110} " + "toplam gol sayısının " + next(iter(facts))[7:-4] + r" [^.!?%\r\n]{1,35} "
                 + percentages[0] + r" (ihtimal|şans) veriyor\.$"
             )}
         if context.get("gerekce_1", context).get("Yüzde konumu") == "son":
@@ -2253,7 +2253,7 @@ def _vary_repeated_brief(context, previous_patterns):
         if any("toplam" in p and "gol" in p and p[-1:] == ("sayı",) for p in previous_patterns):
             first["Yüzde konumu"] = "model"
             first["Soru"] = (
-                f"Modelin iki takımın karşılaşmasında '{event}' çıkmasına {probability} ihtimal verdiğini anlat. "
+                f"Modelin bu maçta toplam gol sayısının {event[7:-4]} olmasına {probability} ihtimal verdiğini anlat. "
                 "Model özne olsun. Her iki kulübü an. Yüzdeden sonra ihtimal veya şans veriyor diye bitir."
             )
             return
