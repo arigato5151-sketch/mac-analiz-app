@@ -399,6 +399,31 @@ def test_aberdeen_first_draft_must_link_draw_and_winner_to_their_percentages():
             checked_coupon_reason(invalid, c, sources[1])
 
 
+@pytest.mark.parametrize("ending", [
+    "olarak karşılanır", "olarak karşılanıyor", "olarak  karşılanmaktadır",
+    "olarak karşımıza çıkıyor", "olarak gerçekleşir", "olarak yansıtılır",
+])
+def test_rejects_awkward_probability_verbs_even_when_both_numbers_are_correct(ending):
+    pick = {"match": "AL Ittihad – Al Taawon", "market": "12",
+            "settlement": {"kind": "double_chance", "outcome": "12"}}
+    facts = {"maçın berabere bitme olasılığı": "%25,5", "bir tarafın kazanma olasılığı": "%74,5"}
+    line = "AL Ittihad ile Al Taawon maçında beraberlik olasılığı %25,5 iken bir tarafın kazanma ihtimali %74,5"
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason(f"{line} {ending}.", pick, facts)
+    for end in [".", " olarak hesaplandı."]:
+        assert checked_coupon_reason(line + end, pick, facts) == line + end
+
+
+def test_percentage_without_probability_noun_still_rejects_incorrect_predicate():
+    pick = {"match": "Al-Ettifaq – Al-Fayha", "market": "1X",
+            "settlement": {"kind": "double_chance", "outcome": "1X"}}
+    facts = {"Al-Ettifaq galibiyeti": "%40,8", "beraberlik": "%22,9"}
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason("Al-Ettifaq için galibiyet %40,8 ve beraberlik %22,9 olarak gerçekleşir.", pick, facts)
+    with pytest.raises(ValueError, match="anlatım"):
+        checked_coupon_reason("Al-Ettifaq için galibiyet %40,8, ise beraberlik %22,9.", pick, facts)
+
+
 def test_unbroken_no_draw_streak_is_written_as_a_negative():
     c = {"match": "Newcastle – Nottingham Forest", "market": "12",
          "settlement": {"kind": "double_chance", "outcome": "12"}}

@@ -179,6 +179,30 @@ def test_first_percentage_schema_preserves_order_and_prevents_extra_totals():
     assert ai._first_reason_schema({"İstatistik": {"Son maçlarda": "4/5"}}, sentence) == sentence
 
 
+def test_first_draw_comparison_ends_at_winner_probability():
+    facts = {"maçın berabere bitme olasılığı": "%25,5", "bir tarafın kazanma olasılığı": "%74,5"}
+    sentence = {"type": "string", "pattern": r"^[^.!?\r\n]+\.$"}
+    context = {"Maç": "AL Ittihad – Al Taawon", "gerekce_1": {"İstatistik": facts}}
+    schema = ai._first_reason_schema(context, sentence)
+    first = "AL Ittihad ile Al Taawon maçında beraberlik ihtimali %25,5, bir tarafın kazanma olasılığı ise %74,5"
+    assert re.fullmatch(schema["pattern"], first + ".")
+    assert not re.fullmatch(schema["pattern"], first + " olarak karşılanır.")
+    misplaced = first.replace(", bir", ", ise bir").replace("ise %", "%")
+    assert not re.fullmatch(schema["pattern"], misplaced + ".")
+    assert not re.fullmatch(schema["pattern"], first.replace("%25,5", "%74,5") + ".")
+    assert not re.fullmatch(schema["pattern"], "Beraberlik ihtimali %25,5, bir tarafın kazanma şansı ise %74,5.")
+    unsafe = ai._first_reason_schema(context | {"Maç": "Club (A) – B"}, sentence)
+    assert "Club" not in unsafe["pattern"]
+
+
+def test_first_scoring_comparison_must_name_the_market_before_the_percentages():
+    facts = {"Felgueiras 1932 gol atma olasılığı": "%82,0", "Estrela gol atma olasılığı": "%74,5"}
+    schema = ai._first_reason_schema({"İstatistik": facts}, {"type": "string", "pattern": r"^[^.!?\r\n]+\.$"})
+    line = "Felgueiras 1932 için gol ihtimali %82,0, Estrela içinse %74,5."
+    assert re.fullmatch(schema["pattern"], "Karşılıklı gol beklentisinde " + line)
+    assert not re.fullmatch(schema["pattern"], line)
+
+
 def test_complete_series_first_draft_requires_correct_genitive():
     facts = {"Olay": "Al-Fayha maçlarında toplam en az 2 gol",
              "İncelenen son maç sayısı": "5", "Olayın görüldüğü maç sayısı": "5"}
@@ -189,6 +213,13 @@ def test_complete_series_first_draft_requires_correct_genitive():
     assert not re.fullmatch(schema["pattern"], line.replace("maçının tamamında", "maçında her birinde"))
     facts["Olayın görüldüğü maç sayısı"] = "4"
     assert ai._first_reason_schema({"İstatistik": facts}, sentence) == sentence
+    facts["Olay"] = "Al-Fayha berabere kalmadı"
+    partial = ai._first_reason_schema({"İstatistik": facts}, sentence)
+    line = "Al-Fayha'nın oynadığı son 5 maçın 4’ünde bir kazanan çıktı."
+    assert re.fullmatch(partial["pattern"], line)
+    assert not re.fullmatch(partial["pattern"], line.replace("4’ünde", "dörtünde"))
+    assert not re.fullmatch(partial["pattern"], line.replace("4’ünde", "3’ünde"))
+    assert not re.fullmatch(partial["pattern"], line.replace("bir kazanan çıktı", "beraber kalmadı"))
 
 
 def test_goal_range_first_draft_leads_with_the_exact_probability():

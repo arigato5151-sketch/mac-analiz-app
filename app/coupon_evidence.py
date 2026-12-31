@@ -299,16 +299,23 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                 )
         elif rule.get("kind") == "double_chance" and rule.get("outcome") == "12":
             club = facts["Olay"].removesuffix(" berabere kalmadı")
-            question += (
-                f"Yalnız {club} adını kullan. Bu takımın farklı rakiplerle oynadığı "
-                "maçlardan söz et. Kazananın kim olduğunu varsayma."
+            question = (
+                f"{club} takımının oynadığı son {games} maçın {frequency} bir taraf kazandı. Sayıları rakamla yaz. "
+                "Cümleyi 'bir kazanan çıktı' diye bitir. Kazananın hangi takım olduğunu varsayma."
             )
             if hits == games:
                 question = (
                     f"{club} takımının son {games} maçının hiçbirinde beraberlik görülmedi. "
                     f"Yalnız {club} adını iyelik ekiyle kullan. 'Son {games} maçının tamamında' "
-                    "ifadesinden sonra bir kazanan çıktığını belirt. Takımın hepsini kazandığını söyleme."
+                    "ifadesinden sonra bir kazanan çıktığını belirt. Aynı bilgiyi ikinci kez anlatma. "
+                    "Takımın hepsini kazandığını söyleme."
                 )
+        elif rule.get("kind") == "team_goals":
+            question = (
+                f"'{facts['Olay']}' bilgisini tek takıma ait bir seri olarak anlat. "
+                f"Önce takımı, ardından 'son {games} karşılaşmasının {frequency}' ifadesini kullan. Gol sayısını yazıyla ver. "
+                "Attığı ve yediği golleri karıştırma. Sadece bu istatistiği ver."
+            )
         elif label.endswith(" kazanamadı"):
             club = facts["Olay"].removesuffix(" kazanamadı")
             question += (
@@ -332,15 +339,17 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
             f"{candidate['match']} karşılaşmasında {target} {line} gol eşiğiyle karşılaştır. "
-            f"Önce {line} eşiğini an. Takım adlarıyla birlikte {expectation} değerini ve "
-            f"'{direction}' sözcüğünü mutlaka yaz. Tek bir yüklem kullan."
+            f"Önce {subject} için {expectation} gol beklentisini belirt. Bu beklentinin "
+            f"{line} gol sınırının {direction} kaldığını tek yüklemle açıkla. İki takımın da adını yaz. "
+            "Beklentinin kime ait olduğunu açıkça belirt. Seçimle ilgili ek yorum yapma."
         )
     elif topic == "beraberlik riski" and _WINNER in facts:
         question = (
-            f"{candidate['match']} için iki olasılığı karşılaştır. Önce beraberlik için {facts[_DRAW]}, "
-            f"ardından bir tarafın kazanması için {facts[_WINNER]} yaz. "
-            "İki takımın adını, 'beraberlik' ve 'kazanma' sözcüklerini kullan. "
-            "Kazanan takımı tahmin etme."
+            f"Cümleye ev sahibiyle başla ve iki takımı da an. {candidate['match']} maçının "
+            "iki olasılığını isim cümlesinde karşılaştır. "
+            f"İlk özne 'beraberlik ihtimali', değeri {facts[_DRAW]}. "
+            f"İkinci özne 'bir tarafın kazanma şansı', değeri {facts[_WINNER]}. "
+            "İki takımın adını yaz. İlk yüzdeden sonra virgül koy. 'İse' ikinci özneden sonra gelsin."
         )
     elif topic == "beraberlik riski":
         question = (
@@ -355,9 +364,9 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         )
     elif topic.startswith("iki takım"):
         question = (
-            "Takım adlarını ve kendi gol atma yüzdelerini verilen sırayla aynı cümlede yaz. "
-            "Bu iki verinin 'karşılıklı gol' seçimi açısından anlamını açıkla. "
-            "Takımları birbiriyle kıyaslama. Ortak olasılık hesaplama."
+            "'Karşılıklı gol beklentisini destekleyen gol atma ihtimali' anlamında bir giriş yaz. "
+            "Önce ev sahibi için kendi yüzdesini ver, virgülden sonra deplasman takımı için kendi yüzdesini ver. "
+            "Ortak olasılık hesaplama. Cümleyi ikinci yüzdeyle bitir."
         )
     elif topic.startswith("çifte şans"):
         pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
@@ -369,11 +378,13 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             question += (
                 "Bir tarafın kazanma beklentisini galibiyet paylarıyla açıkla. "
                 "Önce ev sahibinin, sonra deplasman takımının adını ve kazanma şansını ver. "
+                "Yabancı takım adlarına ek getirmeden 'için' edatını kullan. "
                 "Cümleyi ikinci takımın yüzdesiyle bitir. Ek sonuç cümleciği yazma."
             )
         else:
             question += (
-                "Puan alabilecek takımın adıyla başla. Ardından galibiyet ve beraberlik olasılıklarını ver. "
+                "Takımın puan alabileceği iki sonucu adlandır. Takım adını ve her sonucun ihtimalini "
+                "isim cümlesinde yaz. Son yüzdeden hemen sonra nokta koy. "
                 "Stadyum, şehir veya saha bilgisi ekleme. Maç henüz başlamadı."
             )
     elif topic.startswith("olası skor"):
@@ -560,6 +571,20 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     text = reason.lower().replace("i̇", "i")
     if re.search(r"\b(?:stadyum\w*|statta|stadı\w*|stadium)\b", text):
         raise ValueError("Maç verilerinde stadyum bilgisi yok.")
+    # Numeric validation alone accepts literal translations such as
+    # “kazanma ihtimali %74,5 olarak karşılanır”. Reject the original
+    # draft across all three ranks, never silently rewrite it as a pass.
+    if re.search(
+        r"\bolarak\s+(?:karşılan|karşımıza\s+çık)\w*"
+        r"|(?:\b(?:olasılı[kğ]|ihtimal)\w*|%\s*\d+)[^.!?]*\bolarak\s+(?:gerçekleş|yansıtıl)\w*"
+        r"|\bmodel\s+beraberliğe\s+%[^.!?]+%\d+(?:,\d+)?\.$"
+        r"|,\s*ise\b|\bise\s*,"
+        r"|['’]n?[ıiuü]n son \d+ maçının \d+['’]\w+ berabere kalmadı\b"
+        r"|\bolasılı(?:k|ğ)\w*\s+(?:ihtimal|olasılı[kğ])\w*"
+        r"|\bihtimal\w*\s+(?:olasılı[kğ]|ihtimal)\w*",
+        text,
+    ):
+        raise ValueError("Olasılık ifadesinde Türkçe anlatım bozukluğu var.")
     if re.search(r"^(?:[-*•#]|[0-9]+[.)]\s)|[.!?]\s+\S|[\r\n]", text):
         raise ValueError("Gerekçe tek bir düz cümle olmalı.")
     if re.search(
@@ -570,7 +595,7 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         r"|\bmaç toplamı beklenen gol\b|\b\d+,\d+\s+(?:üzerinde|altında)\s+bir tahmin\b"
         r"|\bbeklenen toplam gol\b[^.!?]*\bolarak tahmin edilir\b"
         r"|\b(?:ifadesiyle ifade|bu yüzde|bu oran) (?:edil\w*|karşılıklı gol ifadesi\w*)\b"
-        r"|\bmaçında\b[^.!?]*\bher birinde\b"
+        r"|\bmaçında\b[^.!?]*\bher birinde\b|\bdörtünde\b"
         r"|\b(maç|gol|takım|için|ve|bu)\s+\1\b",
         text,
     ):
