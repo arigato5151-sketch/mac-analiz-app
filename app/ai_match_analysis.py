@@ -2087,6 +2087,11 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
                  for k in facts if k.endswith((" galibiyeti", " yenilmeme olasılığı"))), "")
     home, sep, away = context.get("Maç", "").partition(" – ")
     safe_fixture = sep and all(re.fullmatch(r"[\w -]+", team) for team in (home, away))
+    if safe_fixture and context.get("gerekce_1", context).get("Odak") == "kazanan" and len(percentages) == 2:
+        return {"type": "string", "pattern": (
+            "^Model,? " + home + " galibiyetine " + percentages[0] + ", " + away
+            + " galibiyetine (ise )?" + percentages[1] + r" (şans|ihtimal) veriyor\.$"
+        )}
     if safe_fixture and len(percentages) == 2 and list(facts) == [home + " galibiyeti", away + " galibiyeti"]:
         return {"type": "string", "pattern": (
             "^(Galibiyet|Kazanma) (olasılığı|şansı|ihtimali) " + home + " için " + percentages[0]
@@ -2119,11 +2124,22 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         return {"type": "string", "pattern": r"^[^.!?%\r\n]+(yenilme|kaybetme)[^.!?%\r\n]+ " + percentages[0] + r"\.$"}
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "team_range":
         event = next(iter(facts)).removesuffix(" olasılığı")
+        if re.fullmatch(r"[\w -]+", event) and context.get("gerekce_1", context).get("Odak") == "takım":
+            return {"type": "string", "pattern": (
+                "^Model,? " + event + " (olasılığını|ihtimalini) "
+                + percentages[0] + r" olarak (hesaplıyor|öngörüyor)\.$"
+            )}
         if re.fullmatch(r"[\w -]+", event):
             return {"type": "string", "pattern": (
                 "^" + event + " (olasılığı|ihtimali|şansı) " + percentages[0] + r"\.$"
             )}
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
+        if context.get("gerekce_1", context).get("Odak") == "sınır" and safe_fixture:
+            return {"type": "string", "pattern": (
+                "^" + home + " (ile|ve) " + away + " (maçının|karşılaşmasının) "
+                + next(iter(facts)) + " ile (bitme|tamamlanma) (ihtimali|olasılığı) "
+                + percentages[0] + r"\.$"
+            )}
         if context.get("gerekce_1", context).get("Yüzde konumu") == "aralık" and safe_fixture:
             return {"type": "string", "pattern": (
                 "^" + home + " (ile|ve) " + away + " (maçında|karşılaşmasında) model "
@@ -2298,6 +2314,21 @@ def _vary_repeated_brief(context, previous_patterns):
     first = context.get("gerekce_1", context)
     facts = first.get("İstatistik", {})
     if not previous_patterns:
+        return
+    if evidence_angle(facts) == "team_range" and any("atma" in p and "fazla" in p for p in previous_patterns):
+        first["Odak"] = "takım"
+        first["Soru"] = "Modelin bu takım için belirtilen gol atma olasılığını yüzde kaç olarak hesapladığını yaz."
+        return
+    if (len(facts) == 2 and all(k.endswith(" galibiyeti") for k in facts)
+            and any("galibiyet" in p and p.count("için") == 2 for p in previous_patterns)):
+        first["Odak"] = "kazanan"
+        first["Soru"] = "Modelin ev sahibi ve deplasman galibiyetlerine sırasıyla hangi yüzdelerde şans verdiğini belirt."
+        return
+    if evidence_angle(facts) == "goal_range" and any(
+        "model" in p and "olasılıkla" in p and "toplam" in p for p in previous_patterns
+    ):
+        first["Odak"] = "sınır"
+        first["Soru"] = "İki takımın maçının verilen toplam gol aralığında bitme ihtimalini yüzdeyle belirt."
         return
     if evidence_angle(facts) == "goal_range" and any(
         "model" in p and "sayısının" in p and "olmasına" in p for p in previous_patterns

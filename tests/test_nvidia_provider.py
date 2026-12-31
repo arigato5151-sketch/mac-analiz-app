@@ -623,3 +623,25 @@ def test_1x_subject_and_comparison_grammar():
         pattern = ai._first_reason_schema({"İstatistik": facts}, {"pattern": "unused"})["pattern"]
         assert re.fullmatch(pattern, good)
         assert not re.fullmatch(pattern, bad)
+
+
+def test_saved_market_history_changes_primary_sentence_structure():
+    cases = [
+        ({"Derby galibiyeti": "%45,0", "Blackburn galibiyeti": "%30,0"},
+         "Galibiyet olasılığı Derby için %45,0, Blackburn için %30,0.",
+         "Model Derby galibiyetine %45,0, Blackburn galibiyetine %30,0 şans veriyor."),
+        ({"toplam en az 2 gol": "%75,0"},
+         "Derby ile Blackburn maçında model %75,0 olasılıkla toplam en az 2 gol bekliyor.",
+         "Derby ile Blackburn maçının toplam en az 2 gol ile bitme ihtimali %75,0."),
+        ({"Blackburn için en fazla 1 gol atma olasılığı": "%75,0"},
+         "Blackburn için en fazla 1 gol atma olasılığı %75,0.",
+         "Model Blackburn için en fazla 1 gol atma ihtimalini %75,0 olarak hesaplıyor."),
+    ]
+    match = "Derby – Blackburn"
+    for facts, old, new in cases:
+        history = [ai.reason_pattern(old, match)]
+        brief = {"Maç": match, "İstatistik": facts}
+        ai._vary_repeated_brief(brief, history)
+        schema = ai._first_reason_schema(brief, {"pattern": "unused"})
+        assert re.fullmatch(schema["pattern"], new)
+        assert not ai.repeated_pattern(ai.reason_pattern(new, match), history)
