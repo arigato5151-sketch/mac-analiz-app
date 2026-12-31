@@ -600,3 +600,11 @@ def test_invalid_isolated_reason_stops_whole_pair(monkeypatch, bad):
         ai.generate_ai_coupon_variants(_quality_context([0.65] * 4), api_key="",
                                        fallback_providers=[nvidia_provider("test", coupons=True)])
     assert len(prompts) == 5 and len({p["Maç"] for p in prompts[1:]}) == 4
+
+
+def test_goal_range_after_both_percentage_positions():
+    import re
+    brief = {"İstatistik": {"toplam en fazla 2 gol": "%64,2"}}
+    ai._vary_repeated_brief(brief, [("sayı", "olasılıkla"), ("toplam", "gol", "sayı")])
+    pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
+    assert re.fullmatch(pattern, "Model West Brom ile Stoke City maçında toplam en fazla 2 gol çıkmasına %64,2 ihtimal veriyor.")
