@@ -1739,6 +1739,10 @@ def render_auto_coupon(
         "Yalnızca NVIDIA NIM kullan",
         help="Kupon seçimlerini yalnızca NVIDIA üretir. Bağlantı hatasında başka sağlayıcı denenmez.",
     )
+    home_cover_only = nvidia_only and st.checkbox(
+        "Yalnızca 1X (ev sahibi yenilmez)",
+        help="Her iki kupon için yalnızca ev sahibi galibiyeti veya beraberlik pazarı kullanılır.",
+    )
     if nvidia_only:
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
@@ -1806,6 +1810,8 @@ def render_auto_coupon(
         model_markets = _model_markets(forecast, home_name, away_name)
         by_family: dict[str, dict[str, dict[str, Any]]] = {"low": {}, "medium": {}}
         for market, raw_probability in model_markets.items():
+            if home_cover_only and market != "1X":
+                continue
             try:
                 probability = float(raw_probability)
             except (TypeError, ValueError):
@@ -1963,7 +1969,8 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 33,
+                "market_diversity_version": 34,
+                "home_cover_only": home_cover_only,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,

@@ -2268,7 +2268,7 @@ def _vary_repeated_brief(context, previous_patterns):
         details = ", ".join(f"{label} {value}" for label, value in facts.items())
         first["Soru"] = (
             f"Şu olasılıkları sırayla karşılaştır: {details}. Takımın tam adını kullan. "
-            "İkinci ihtimali 'ise' ile ilkine bağla. İkinci yüzdeyle bitir. "
+            "İlk yüzdeden sonra virgül koy ve 'ise' bağlacını ikinci yüzdenin hemen önüne koy. "
             "Puan ya da iki sonuç hakkında açıklama ekleme."
         )
 

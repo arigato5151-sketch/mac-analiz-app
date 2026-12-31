@@ -321,7 +321,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             question = (
                 f"'{facts['Olay']}' bilgisini tek takıma ait bir seri olarak anlat. "
                 f"Önce takımı, ardından 'son {games} karşılaşmasının {frequency}' ifadesini kullan. Gol sayısını yazıyla ver. "
-                "Attığı ve yediği golleri karıştırma. Sadece bu istatistiği ver."
+                "En fazla veya en az ifadesini aynen koru. Attığı ve yediği golleri karıştırma."
             )
         elif label.endswith(" kazanamadı"):
             club = facts["Olay"].removesuffix(" kazanamadı")
@@ -651,6 +651,12 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
             support.update(numbers)
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
+    if rule.get("kind") == "team_goals":
+        for event in facts:
+            if event.startswith("Son maçlarda "):
+                for bound in ("en fazla", "en az"):
+                    if bound in event and bound not in text:
+                        raise ValueError("Takım gol serisindeki alt veya üst sınır korunmalı.")
     for event in facts:
         if event.endswith(" yenilmeme olasılığı"):
             club = event.removesuffix(" yenilmeme olasılığı")
@@ -685,6 +691,8 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if rule.get("kind") == "double_chance" and any(k.endswith("galibiyeti") for k in facts):
         if re.search(r"\bpuan (?:getirdi|aldı|kazandı|kazandırdı|çıkardı)\b", text):
             raise ValueError("Oynanmamış maçta puan kazanılmış gibi anlatılamaz.")
+        if "beraberlik" in facts and re.search(r"%\d+(?:,\d+)? ise\b", text):
+            raise ValueError("İse bağlacı ikinci olasılıktan önce gelmeli.")
         if "beraberlik" in facts and re.search(
             r"\bpuan alabileceği iki sonuç\b|\bbu iki durum\w*|\biki sonuç da bu\b|\bihtimali taşıyor ve\b", text
         ):
