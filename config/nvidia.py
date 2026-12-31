@@ -23,4 +23,5 @@ def nvidia_provider(api_key: str, *, coupons: bool = False) -> dict[str, Any]:
         "max_output_tokens": 4096 if coupons else 2600,
         "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
         "request_timeout_seconds": 90,
+        "reason_timeout_seconds": 150,
     }

@@ -27,6 +27,7 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
         body = kwargs["json"]
         ctx = json.loads(body["messages"][1]["content"])
         assert body["model"] == (NVIDIA_REASON_MODEL if "Maç" in ctx else NVIDIA_MODEL)
+        assert kwargs["timeout"] == (10, 150 if "Maç" in ctx else 90)
         assert body["chat_template_kwargs"]["enable_thinking"] is False
         if "Maç" in ctx:
             assert set(ctx) == {"Maç", "Seçim", "İstatistik", "Soru"}
@@ -187,6 +188,7 @@ def test_first_draw_comparison_ends_at_winner_probability():
     first = "AL Ittihad ile Al Taawon maçında beraberlik ihtimali %25,5, bir tarafın kazanma olasılığı ise %74,5"
     assert re.fullmatch(schema["pattern"], first + ".")
     assert not re.fullmatch(schema["pattern"], first + " olarak karşılanır.")
+    assert not re.fullmatch(schema["pattern"], first.replace("bir tarafın", "bir " + "takım " * 40 + "tarafın") + ".")
     misplaced = first.replace(", bir", ", ise bir").replace("ise %", "%")
     assert not re.fullmatch(schema["pattern"], misplaced + ".")
     assert not re.fullmatch(schema["pattern"], first.replace("%25,5", "%74,5") + ".")

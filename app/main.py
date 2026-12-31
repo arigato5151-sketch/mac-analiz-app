@@ -1742,7 +1742,7 @@ def render_auto_coupon(
     if nvidia_only:
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
-            "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her maç için "
+            "doğrulanmış maç verisi arar. Lightning seçimleri yapar. Nemotron Super her seçim için "
             "tek yanıtta üç Türkçe gerekçe önerir. İlk önerilerin verileri iki kupon için birlikte planlanır. "
             "İlk önerilerin kaçının geçerli olduğu ve önceki önerilerin neden atlandığı gösterilir. "
             "Takım adı, sayılar ve olasılık ifadelerinin Türkçesi denetlenir. "
@@ -2092,7 +2092,7 @@ def render_auto_coupon(
         skipped = st.session_state.pop("ai_coupon_skipped", [])
         if st.session_state.pop("ai_coupon_saved_nvidia", False):
             st.caption("NVIDIA’nın ilk seçim yanıtı doğrulandı. Düzeltme isteği gönderilmedi. "
-                       "Nemotron Super her maçın gerekçesini ayrı yazdı.")
+                       "Nemotron Super her seçimin gerekçesini ayrı yazdı.")
             if ranks and all(rank in (1, 2, 3) for rank in ranks):
                 if first_valid is not None:
                     st.caption(f"İlk gerekçe önerilerinin {first_valid}/{len(ranks)} tanesi tek başına doğrulamadan geçti.")

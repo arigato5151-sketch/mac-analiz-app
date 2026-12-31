@@ -424,6 +424,16 @@ def test_percentage_without_probability_noun_still_rejects_incorrect_predicate()
         checked_coupon_reason("Al-Ettifaq için galibiyet %40,8, ise beraberlik %22,9.", pick, facts)
 
 
+def test_numbered_club_name_takes_its_spoken_genitive():
+    pick = {"match": "Felgueiras 1932 – Estrela", "market": "12",
+            "settlement": {"kind": "double_chance", "outcome": "12"}}
+    facts = {"Son maçlarda Felgueiras 1932 berabere kalmadı": "5/5"}
+    line = "Felgueiras 1932’nin son 5 maçının tamamında bir kazanan çıktı."
+    assert checked_coupon_reason(line, pick, facts) == line
+    with pytest.raises(ValueError, match="Türkçe eki"):
+        checked_coupon_reason(line.replace("’nin", "’nün"), pick, facts)
+
+
 def test_unbroken_no_draw_streak_is_written_as_a_negative():
     c = {"match": "Newcastle – Nottingham Forest", "market": "12",
          "settlement": {"kind": "double_chance", "outcome": "12"}}

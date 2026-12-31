@@ -343,6 +343,12 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             f"{line} gol sınırının {direction} kaldığını tek yüklemle açıkla. İki takımın da adını yaz. "
             "Beklentinin kime ait olduğunu açıkça belirt. Seçimle ilgili ek yorum yapma."
         )
+        if rule.get("kind") == "team_goals":
+            question = (
+                f"'{subject} için' diye başla. Bu takımın beklenen gol sayısını {expectation} olarak ver. "
+                f"Bu değerin {line} gol sınırının {direction} olduğunu açıkla. "
+                "Rakibin adını ekleme. Maç henüz oynanmadı."
+            )
     elif topic == "beraberlik riski" and _WINNER in facts:
         question = (
             f"Cümleye ev sahibiyle başla ve iki takımı da an. {candidate['match']} maçının "
@@ -571,6 +577,16 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     text = reason.lower().replace("i̇", "i")
     if re.search(r"\b(?:stadyum\w*|statta|stadı\w*|stadium)\b", text):
         raise ValueError("Maç verilerinde stadyum bilgisi yok.")
+    # The final nonzero units digit determines the Turkish genitive.
+    # Multiples of ten depend on earlier digits, so leave those alone.
+    genitive = dict(zip("123456789", ("in", "nin", "ün", "ün", "in", "nın", "nin", "in", "un")))
+    for club in candidate.get("match", "").split(" – "):
+        expected_suffix = genitive.get(club[-1:])
+        if not expected_suffix:
+            continue
+        suffix = re.search(rf"(?<!\w){re.escape(club)}['’](n?[ıiuü]n)\b", reason, re.I)
+        if suffix and suffix[1].lower() != expected_suffix:
+            raise ValueError("Sayıyla biten takım adının Türkçe eki hatalı.")
     # Numeric validation alone accepts literal translations such as
     # “kazanma ihtimali %74,5 olarak karşılanır”. Reject the original
     # draft across all three ranks, never silently rewrite it as a pass.
