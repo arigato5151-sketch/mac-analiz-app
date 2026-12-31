@@ -2116,6 +2116,12 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
             )}
     if len(percentages) == 1 and evidence_angle(facts) == "unbeaten":
         return {"type": "string", "pattern": r"^[^.!?%\r\n]+(yenilme|kaybetme)[^.!?%\r\n]+ " + percentages[0] + r"\.$"}
+    if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "team_range":
+        event = next(iter(facts)).removesuffix(" olasılığı")
+        if re.fullmatch(r"[\w -]+", event):
+            return {"type": "string", "pattern": (
+                "^" + event + " (olasılığı|ihtimali|şansı) " + percentages[0] + r"\.$"
+            )}
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
         if context.get("gerekce_1", context).get("Yüzde konumu") == "aralık" and safe_fixture:
             return {"type": "string", "pattern": (

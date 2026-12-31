@@ -619,3 +619,16 @@ def test_live_reason_language_failures():
     ):
         with pytest.raises(ValueError, match="tekrarlanıyor|talimat"):
             checked_coupon_reason(bad, {"market": "1,5 gol üst"}, {"toplam en az 2 gol": "%77,3"})
+
+
+def test_team_range_has_the_actual_scorer_and_percentage():
+    from app.coupon_evidence import pair_writing_plans, evidence_angle
+    c = {"match": "West Brom – Stoke City", "market": "Stoke City 1,5 gol alt",
+         "settlement": {"kind": "team_goals", "outcome": "alt", "line": 1.5, "side": "away"}}
+    facts = {"Stoke City beklenen gol": "0,95", "seçimin gerçekleşme olasılığı": "%75,0"}
+    _, sources = pair_writing_plans([(c, facts)], 1)[0]
+    assert evidence_angle(sources[0]) == "team_range"
+    good = "Stoke City için en fazla 1 gol atma olasılığı %75,0."
+    assert checked_coupon_reason(good, c, sources[0]) == good
+    with pytest.raises(ValueError):
+        checked_coupon_reason(good.replace("Stoke City", "West Brom"), c, sources[0])

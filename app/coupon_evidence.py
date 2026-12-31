@@ -338,6 +338,10 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             )
         else:
             question += "Hangi takımın ne yaptığını belirt. Yalnızca verilen istatistiği açıkla."
+    elif topic == "takım gol aralığı":
+        event, probability = next(iter(facts.items()))
+        question = (f"{event} için hesaplanan olasılık {probability}. Takım adıyla başla. "
+                    "Yalnız bu takımın atacağı gol sayısını anlat. Yüzdeyi rakamla sonda ver.")
     elif topic == "gol aralığı":
         event, probability = next(iter(facts.items()))
         question = (
@@ -444,6 +448,16 @@ def writing_plan(
         goals = int(rule["line"]) + int(not under)
         event = f"toplam {'en fazla' if under else 'en az'} {goals} gol"
         topics.append(("gol aralığı", {event: remaining["seçimin gerçekleşme olasılığı"]}))
+    if (rule and rule.get("kind") == "team_goals" and rule.get("outcome") in ("alt", "üst")
+            and rule.get("side") in ("home", "away") and rule.get("line", 0) % 1 == 0.5
+            and "seçimin gerçekleşme olasılığı" in evidence and len(topics) < 3
+            and " – " in candidate["match"]):
+        team = candidate["match"].split(" – ")[int(rule["side"] == "away")]
+        under = rule["outcome"] == "alt"
+        bound = int(rule["line"]) + int(not under)
+        if bound > 0:
+            event = f"{team} için {'en fazla' if under else 'en az'} {bound} gol atma olasılığı"
+            topics.append(("takım gol aralığı", {event: evidence["seçimin gerçekleşme olasılığı"]}))
     if (rule and rule.get("kind") == "btts" and rule.get("outcome") == "yes"
             and "seçimin gerçekleşme olasılığı" in remaining):
         topics.append(("karşılıklı gol", {_BOTH_SCORE: remaining["seçimin gerçekleşme olasılığı"]}))
@@ -484,6 +498,8 @@ def evidence_angle(source: dict[str, str]) -> str:
         return "form"
     if _BOTH_SCORE in source:
         return "joint_scoring"
+    if any(" için en " in k and k.endswith("gol atma olasılığı") for k in source):
+        return "team_range"
     if any(k.endswith("gol atma olasılığı") for k in source):
         return "scoring"
     if any(k.endswith("galibiyeti") for k in source):
@@ -515,7 +531,7 @@ def pair_writing_plans(picks: list[tuple[dict, dict]], legs: int) -> list[tuple[
                     # A directly measured event is more informative than
                     # comparing a mean with a line. Prefer it when available.
                     penalty = 3 if angle == "goal_mean" and any(
-                        evidence_angle(s) == "goal_range" for s in sources
+                        evidence_angle(s) in ("goal_range", "team_range") for s in sources
                     ) else 0
                     option = (cost + i + penalty, order + (i,))
                     if key not in following or option < following[key]:
@@ -688,6 +704,11 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                     if bound in event and bound not in text:
                         raise ValueError("Takım gol serisindeki alt veya üst sınır korunmalı.")
     for event in facts:
+        if " için en " in event and event.endswith("gol atma olasılığı"):
+            team, bound = event.removesuffix(" atma olasılığı").split(" için ", 1)
+            if not (re.search(rf"(?<!\w){re.escape(team)} için {re.escape(bound)} atma (?:olasılığı|ihtimali|şansı)", reason, re.I)
+                    and _figures(facts[event]) <= cited):
+                raise ValueError("Takım, gol sınırı ve olasılığı birlikte belirtilmeli.")
         if event.endswith(" yenilmeme olasılığı"):
             club = event.removesuffix(" yenilmeme olasılığı")
             if not (re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I)
