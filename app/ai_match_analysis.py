@@ -2060,6 +2060,10 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         return sentence
     size = facts.get("İncelenen son maç sayısı")
     hits = facts.get("Olayın görüldüğü maç sayısı")
+    if (hits, size) == ("4", "5") and facts.get("Olay", "").endswith(" yenilmedi"):
+        return {"type": "string", "pattern": (
+            r"^[^.!?\r\n]{1,60} son 5 karşılaşma(nın|sının) 4['’]ünden (yenilgisiz|mağlup olmadan) ayrıldı\.$"
+        )}
     if ((hits, size) in (("3", "4"), ("4", "5"))
             and facts.get("Olay", "").endswith(" berabere kalmadı")):
         return {"type": "string", "pattern": (
