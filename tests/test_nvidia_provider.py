@@ -27,7 +27,7 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
         body = kwargs["json"]
         ctx = json.loads(body["messages"][1]["content"])
         assert body["model"] == (NVIDIA_REASON_MODEL if "Maç" in ctx else NVIDIA_MODEL)
-        assert kwargs["timeout"] == (10, 150 if "Maç" in ctx else 90)
+        assert kwargs["timeout"] == (10, 60 if "Maç" in ctx else 90)
         assert body["chat_template_kwargs"]["enable_thinking"] is False
         if "Maç" in ctx:
             assert set(ctx) == {"Maç", "Seçim", "İstatistik", "Soru"}
@@ -61,6 +61,26 @@ def test_nvidia_fallback_after_google_failure(monkeypatch):
     monkeypatch.setattr(ai, "generate_ai_coupon_variants", with_google)
     assert ai.check_nvidia_coupons(nim) == 4
     assert len(calls) == 11
+
+
+@pytest.mark.parametrize("failure", ["once", "twice", "invalid"])
+def test_writer_reconnects_only_for_read_timeout(monkeypatch, failure):
+    calls = []
+    def write(ctx, provider):
+        calls.append((ctx, provider["reason_timeout_seconds"]))
+        if failure == "invalid":
+            raise ai.MatchAnalysisAIError("invalid")
+        if len(calls) == 1 or failure == "twice":
+            raise ai.MatchAnalysisAIError("timeout") from ai.requests.ReadTimeout()
+        return ["original"]
+    monkeypatch.setattr(ai, "_write_nvidia_reason", write)
+    args = ({"Maç": "A – B"}, nvidia_provider("test", coupons=True))
+    if failure == "once":
+        assert ai._timed_nvidia_reason(*args)[:2] == (["original"], 1)
+    else:
+        with pytest.raises(ai.MatchAnalysisAIError, match="invalid" if failure == "invalid" else "2 istekte"):
+            ai._timed_nvidia_reason(*args)
+    assert calls == [(args[0], t) for t in ([60] if failure == "invalid" else [60, 90])]
 
 
 def test_nvidia_error_hides_account_details(monkeypatch):

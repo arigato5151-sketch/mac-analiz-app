@@ -2213,6 +2213,26 @@ def _distinct_reasons(
     raise ValueError("Gerekçeler aynı kalıpla tekrarlanıyor. Benzersiz bir grup bulunamadı.")
 
 
+def _timed_nvidia_reason(context, provider):
+    """Retry only a transport timeout, keeping the same isolated evidence."""
+    budget = int(provider.get("reason_timeout_seconds", provider.get("request_timeout_seconds", 90)))
+    windows = (60, budget - 60) if budget >= 120 else (budget,)
+    started = time.monotonic()
+    for attempt, window in enumerate(windows, 1):
+        try:
+            lines = _write_nvidia_reason(context, {**provider, "reason_timeout_seconds": window})
+        except MatchAnalysisAIError as exc:
+            if not isinstance(exc.__cause__, requests.ReadTimeout):
+                raise
+            if attempt == len(windows):
+                raise MatchAnalysisAIError(
+                    f"Nemotron Super {attempt} istekte zaman aşımına uğradı "
+                    f"({time.monotonic() - started:.1f} sn)."
+                ) from exc
+            continue
+        return lines, attempt - 1, round(time.monotonic() - started, 1)
+
+
 def _complete_nvidia_coupons(
     payload: Any, allowed: dict[str, dict[str, Any]], legs: int, model: str,
     evidence: dict[str, dict[str, str]], valid_pairs: list[dict[str, Any]],
@@ -2268,13 +2288,14 @@ def _complete_nvidia_coupons(
     plans = pair_writing_plans([(candidate, evidence[ref]) for ref, candidate in picks], legs)
     jobs = [(ref, candidate, sources, context)
             for (ref, candidate), (context, sources) in zip(picks, plans)]
-    # Limit simultaneous Super calls. A slow writer must never trigger a
-    # replacement selection or an automatic second writing attempt.
+    # Keep successful replies while a stalled writer reconnects.
     with ThreadPoolExecutor(max_workers=2) as pool:
-        replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
+        replies = [pool.submit(_timed_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
         for (ref, candidate, sources, brief), reply in zip(jobs, replies):
             try:
-                alternatives = reply.result()
+                alternatives, retries, duration = reply.result()
+                candidate["nvidia_read_retries"] = retries
+                candidate["nvidia_writer_seconds"] = duration
             except (MatchAnalysisAIError, ValueError) as exc:
                 for pending in replies:
                     pending.cancel()
