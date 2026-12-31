@@ -581,3 +581,11 @@ def test_unbeaten_and_double_chance_language():
     assert checked_coupon_reason(good, c, source) == good
     with pytest.raises(ValueError):
         checked_coupon_reason(good.replace("Millwall", "Wolves"), c, source)
+
+
+def test_team_goal_bound_cannot_become_exact():
+    c = {"match": "Millwall – Wolves", "market": "Wolves 1,5 gol alt",
+         "settlement": {"kind": "team_goals", "outcome": "alt", "line": 1.5}}
+    with pytest.raises(ValueError, match="sınır"):
+        checked_coupon_reason("Millwall son 5 karşılaşmasının 4’ünde bir gol yedi.", c,
+                              {"Son maçlarda Millwall en fazla 1 gol yedi": "4/5"})
