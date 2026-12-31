@@ -2067,7 +2067,8 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
     if ((hits, size) in (("3", "4"), ("4", "5"))
             and facts.get("Olay", "").endswith(" berabere kalmadı")):
         return {"type": "string", "pattern": (
-            r"^[^.!?\r\n]+ " + size + r" maç(ın|ının) " + hits + r"['’]ünde bir kazanan çıktı\.$"
+            r"^[^.!?\r\n]{1,50}( takımının|['’]n?[ıiuü]n) (oynadığı son " + size
+            + r" maçın|son " + size + r" maçının) " + hits + r"['’]ünde bir kazanan çıktı\.$"
         )}
     if (size in ("3", "4", "5") and size == facts.get("Olayın görüldüğü maç sayısı")
             and (" maçlarında toplam " in facts.get("Olay", "") or facts.get("Olay", "").endswith(" berabere kalmadı"))):

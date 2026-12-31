@@ -632,3 +632,13 @@ def test_team_range_has_the_actual_scorer_and_percentage():
     assert checked_coupon_reason(good, c, sources[0]) == good
     with pytest.raises(ValueError):
         checked_coupon_reason(good.replace("Stoke City", "West Brom"), c, sources[0])
+
+
+def test_winner_claim_requires_a_possessive_subject():
+    c = {"match": "Leeds – Everton", "market": "12", "settlement": {"kind": "double_chance", "outcome": "12"}}
+    data = {"Son maçlarda Leeds berabere kalmadı": "4/5"}
+    bad = "Leeds United son 5 maçın 4’ünde bir kazanan çıktı."
+    with pytest.raises(ValueError, match="tamlayan"):
+        checked_coupon_reason(bad, c, data)
+    good = "Leeds takımının oynadığı son 5 maçın 4’ünde bir kazanan çıktı."
+    assert checked_coupon_reason(good, c, data) == good

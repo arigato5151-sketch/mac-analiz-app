@@ -308,7 +308,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             club = facts["Olay"].removesuffix(" berabere kalmadı")
             question = (
                 f"{club} takımının oynadığı son {games} maçın {frequency} bir taraf kazandı. Sayıları rakamla yaz. "
-                "Cümleyi 'bir kazanan çıktı' diye bitir. Kazananın hangi takım olduğunu varsayma."
+                "Takım adından sonra 'takımının oynadığı' kullan. Cümleyi 'bir kazanan çıktı' diye bitir. Kazananın hangi takım olduğunu varsayma."
             )
             if hits == games:
                 question = (
@@ -798,6 +798,10 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                 if not aligned or not re.search(below if under else above, comparison):
                     raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
     if rule.get("kind") == "double_chance":
+        if rule.get("outcome") == "12" and re.search(
+            r"\bson \d+ maç(?:ın|ının) (?:\d+['’]ünde|tamamında) bir kazanan çıktı", text
+        ) and not re.search(r"(?:takımının|['’]n?[ıiuü]n) (?:oynadığı son \d+ maçın|son \d+ maçının)\b", text):
+            raise ValueError("Maç serisinde takım adının tamlayan eki eksik.")
         if (rule.get("outcome") == "12"
                 and re.search(r"\b(?:kazanan çıktı|bir taraf kazandı|kazanan belli oldu)\b", text)
                 and re.search(r"\b(?:beraberlik (?:olmadı|çıkmadı|görülmedi|yaşanmadı)|berabere bitmedi)\b", text)):
