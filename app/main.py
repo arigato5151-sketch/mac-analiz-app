@@ -1768,7 +1768,7 @@ def render_auto_coupon(
             "İlk önerilerin kaçının geçerli olduğu ve önceki önerilerin neden atlandığı gösterilir. "
             "Takım adı, sayılar ve olasılık ifadelerinin Türkçesi denetlenir. "
             "Kazanan çıktığını ve beraberlik olmadığını aynı cümlede tekrarlayan öneriler elenir. "
-            "Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
+            "Tek takımın gol serisine bugünkü rakip eklenmez. Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )
     try:
@@ -1983,7 +1983,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 32,
+                "market_diversity_version": 33,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,

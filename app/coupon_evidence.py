@@ -284,7 +284,14 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         if hits == games and rule.get("outcome") == "12":
             frequency = "hiçbirinde"
         question = f"'{facts['Olay']}' verisini 'son {games} maçının {frequency}' ifadesiyle anlat. "
-        if rule.get("kind") == "total_goals":
+        if rule.get("kind") == "btts":
+            club, _, event = facts["Olay"].partition(" maçlarında ")
+            question = (
+                f"Yalnız {club} takımının son {games} maçının {frequency} şu olay görüldü: {event}. "
+                f"Önce {club} adını yaz. Maç sayısını ve sıklığı rakamla ver. "
+                "Bugünkü rakibin adını veya geçmiş rakiplerle ilgili çıkarım ekleme."
+            )
+        elif rule.get("kind") == "total_goals":
             club, _, event = facts["Olay"].partition(" maçlarında ")
             question = (
                 f"Yalnız {club} adını an. '{event}' bilgisini 'son {games} maçının {frequency}' "
@@ -749,6 +756,20 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
         if other and re.search(rf"\b{other}\b", reason, re.I):
             raise ValueError("Çifte şans yönü seçimle çelişiyor.")
     if rule.get("kind") == "btts":
+        for label in facts:
+            if not label.startswith("Son maçlarda ") or " maçlarında " not in label:
+                continue
+            owner = label.removeprefix("Son maçlarda ").split(" maçlarında ")[0]
+            clubs = candidate.get("match", "").split(" – ")
+            mentioned = {club for club in clubs if club and re.search(
+                rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I
+            )}
+            if mentioned != {owner} or re.search(r"\b(?:aralarında|birbirlerine|bu serinin parçası\w*)\b", text):
+                raise ValueError("Karşılıklı gol serisi yalnızca verinin sahibi olan takımla anlatılmalı.")
+            if rule.get("outcome") == "yes" and not re.search(
+                r"\b(?:karşılıklı gol|iki (?:takım|ekip|taraf) da gol|iki (?:takımın|ekibin|tarafın) da gol)", text
+            ):
+                raise ValueError("Seride iki tarafın da gol attığı açıklanmalı.")
         opposite = "yok" if rule["outcome"] == "yes" else "var"
         if re.search(rf"\b(?:kg|karşılıklı gol)\W+{opposite}\b", text):
             raise ValueError("Gerekçenin karşılıklı gol yönü seçimle çelişiyor.")
