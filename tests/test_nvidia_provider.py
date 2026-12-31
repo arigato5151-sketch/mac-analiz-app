@@ -249,6 +249,19 @@ def test_complete_series_first_draft_requires_correct_genitive():
     assert not re.fullmatch(complete["pattern"], line[:-1] + " ve beraberlik olmadı.")
 
 
+def test_previous_patterns_change_the_request_without_disclosing_past_reasons():
+    prior = [("sayı", "olasılıkla", "özel"), ("takımadı", "galibiyeti", "sayı", "ve", "beraberlik", "sayı")]
+    brief = {"gerekce_1": {"İstatistik": {"toplam en fazla 3 gol": "%71,0"}}}
+    ai._vary_repeated_brief(brief, prior)
+    pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
+    assert re.fullmatch(pattern, "AL Ittihad ile Al Taawon maçında toplam en fazla 3 gol olasılığı %71,0.")
+    assert not re.fullmatch(pattern, "%71,0 olasılıkla toplam en fazla 3 gol bekleniyor.")
+    assert "özel" not in str(brief)
+    brief = {"İstatistik": {"beraberlik": "%23,6", "Felgueiras 1932 galibiyeti": "%45,7"}, "Soru": ""}
+    ai._vary_repeated_brief(brief, prior)
+    assert "puan" in brief["Soru"]
+
+
 def test_goal_range_first_draft_leads_with_the_exact_probability():
     schema = ai._first_reason_schema(
         {"gerekce_1": {"İstatistik": {"toplam en az 2 gol": "%77,6"}}},

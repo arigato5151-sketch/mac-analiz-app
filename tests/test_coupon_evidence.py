@@ -424,6 +424,17 @@ def test_percentage_without_probability_noun_still_rejects_incorrect_predicate()
         checked_coupon_reason("Al-Ettifaq için galibiyet %40,8, ise beraberlik %22,9.", pick, facts)
 
 
+def test_btts_recent_form_is_not_head_to_head():
+    candidate = {"market": "Karşılıklı gol · Var", "match": "Al Kholood – Al-Hazm",
+                 "settlement": {"kind": "btts", "outcome": "yes"}}
+    facts = {"Son maçlarda Al Kholood maçlarında iki takım da gol attı": "5/5"}
+    valid = "Al Kholood'un son 5 maçının tamamında iki takım da gol attı."
+    assert checked_coupon_reason(valid, candidate, facts) == valid
+    for bad in (valid.replace("Al Kholood", "Al-Hazm"), valid[:-1] + " ve Al-Hazm de bu serinin parçasıdır."):
+        with pytest.raises(ValueError, match="sahibi"):
+            checked_coupon_reason(bad, candidate, facts)
+
+
 def test_numbered_club_name_takes_its_spoken_genitive():
     pick = {"match": "Felgueiras 1932 – Estrela", "market": "12",
             "settlement": {"kind": "double_chance", "outcome": "12"}}

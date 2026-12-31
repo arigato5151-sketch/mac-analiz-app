@@ -2078,6 +2078,8 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         )}
     percentages = [p for p in facts.values() if re.fullmatch(r"%\d{1,3},\d", str(p))]
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
+        if context.get("gerekce_1", context).get("Yüzde konumu") == "son":
+            return {"type": "string", "pattern": r"^[^.!?%\r\n]{1,160} " + percentages[0] + r"\.$"}
         # Lead with the measured probability, leaving the phrasing to NIM.
         return {"type": "string", "pattern": "^" + percentages[0] + r"[^.!?%\r\n]+\.$"}
     if len(facts) == len(percentages) == 2:
@@ -2213,6 +2215,30 @@ def _distinct_reasons(
     raise ValueError("Gerekçeler aynı kalıpla tekrarlanıyor. Benzersiz bir grup bulunamadı.")
 
 
+def _vary_repeated_brief(context, previous_patterns):
+    """Change the question before generation, without sharing stored prose."""
+    first = context.get("gerekce_1", context)
+    facts = first.get("İstatistik", {})
+    if not previous_patterns:
+        return
+    if evidence_angle(facts) == "goal_range" and any(
+        p[:2] == ("sayı", "olasılıkla") for p in previous_patterns
+    ):
+        event, probability = next(iter(facts.items()))
+        first["Yüzde konumu"] = "son"
+        first["Soru"] = (
+            f"İki takımın adını ver. Maçta '{event}' görülmesi için hesaplanan ihtimali "
+            f"isim cümlesiyle anlat. Cümleyi {probability} ile bitir."
+        )
+    elif "beraberlik" in facts and any(
+        "galibiyeti" in p and "beraberlik" in p for p in previous_patterns
+    ):
+        first["Soru"] += (
+            " Önce takımın puan alabileceği iki farklı yol olduğunu belirt. "
+            "Ardından her sonucun yüzdesini sırayla açıkla. Yalnızca yüzdeleri sıralama."
+        )
+
+
 def _timed_nvidia_reason(context, provider):
     """Retry only a transport timeout, keeping the same isolated evidence."""
     budget = int(provider.get("reason_timeout_seconds", provider.get("request_timeout_seconds", 90)))
@@ -2286,6 +2312,8 @@ def _complete_nvidia_coupons(
     picks = [(ref, candidate) for variant, group in refs.items()
              for ref, candidate in zip(group, result[variant]["picks"])]
     plans = pair_writing_plans([(candidate, evidence[ref]) for ref, candidate in picks], legs)
+    for context, _ in plans:
+        _vary_repeated_brief(context, previous_patterns)
     jobs = [(ref, candidate, sources, context)
             for (ref, candidate), (context, sources) in zip(picks, plans)]
     # Keep successful replies while a stalled writer reconnects.
