@@ -2082,14 +2082,21 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
                  for k in facts if k.endswith((" galibiyeti", " yenilmeme olasılığı"))), "")
     if club and re.fullmatch(r"[\w -]+", club):
         if len(percentages) == 2 and "beraberlik" in facts:
+            # Keep percentages adjacent to the right event in either input order.
+            win_first = next(iter(facts)) != "beraberlik"
             if context.get("gerekce_1", context).get("Odak") == "dağılım":
+                win, draw = "(galibiyete|kazanma ihtimaline)", "(beraberliğe|maçın berabere bitmesine)"
+                left, right = (win, draw) if win_first else (draw, win)
                 return {"type": "string", "pattern": (
-                    "^Model " + club + r" için [^.!?%\r\n]{3,62} " + percentages[0]
-                    + r", [^.!?%\r\n]{3,56} " + percentages[1] + r" (ihtimal|şans) veriyor\.$"
+                    "^Model " + club + " için " + left + " " + percentages[0]
+                    + ", " + right + " " + percentages[1] + r" (ihtimal|şans) veriyor\.$"
                 )}
+            win = "(galibiyet|kazanma|maçı kazanma) (şansı|ihtimali|olasılığı)"
+            draw = "(beraberlik|maçın berabere bitme) (ihtimali|olasılığı)"
+            left, right = (win, draw) if win_first else (draw, win)
             return {"type": "string", "pattern": (
-                "^" + club + r" için [^.!?%\r\n]{3,68} " + percentages[0]
-                + r", [^.!?%\r\n]{3,65} ise " + percentages[1] + r"\.$"
+                "^" + club + " için " + left + " " + percentages[0]
+                + ", " + right + " ise " + percentages[1] + r"\.$"
             )}
         if len(percentages) == 1 and evidence_angle(facts) == "unbeaten":
             return {"type": "string", "pattern": (

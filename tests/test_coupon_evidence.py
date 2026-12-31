@@ -589,3 +589,9 @@ def test_team_goal_bound_cannot_become_exact():
     with pytest.raises(ValueError, match="sınır"):
         checked_coupon_reason("Millwall son 5 karşılaşmasının 4’ünde bir gol yedi.", c,
                               {"Son maçlarda Millwall en fazla 1 gol yedi": "4/5"})
+
+
+def test_short_unbeaten_claims_match_across_expanded_club_names():
+    from app.coupon_evidence import reason_pattern
+    first = reason_pattern("Leeds United için yenilmeme olasılığı %79,4.", "Leeds – Everton")
+    assert first == reason_pattern("West Brom için yenilmeden ayrılma olasılığı %71,5.", "West Brom – Stoke")
