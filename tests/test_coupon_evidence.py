@@ -604,3 +604,18 @@ def test_leeds_united_comparison_is_not_a_reason():
                               c, {"Leeds galibiyeti": "%56,5", "beraberlik": "%22,9"})
     good = "Leeds oynadığı son 5 karşılaşmanın 4’ünden yenilgisiz ayrıldı."
     assert checked_coupon_reason(good, c, {"Son maçlarda Leeds yenilmedi": "4/5"}) == good
+
+
+def test_live_reason_language_failures():
+    c = {"market": "12", "match": "Watford – QPR", "settlement": {"kind": "double_chance", "outcome": "12"}}
+    facts = {"Watford galibiyeti": "%48,2", "QPR galibiyeti": "%28,9"}
+    with pytest.raises(ValueError, match="galibiyet"):
+        checked_coupon_reason("Watford için %48,2, QPR için %28,9.", c, facts)
+    good = "Galibiyet olasılığı Watford için %48,2, QPR için ise %28,9."
+    assert checked_coupon_reason(good, c, facts) == good
+    for bad in (
+        "Burnley'nin son 5 maçının 4’ünde toplam en az 2 gol oldu ve bu maçların her birinde toplam gol sayısı en az 2 idi.",
+        "Model Leeds United ve Everton maçında toplam en az iki gol olmasına yüzde yetmiş sette üç ihtimal veriyor diye biti toplam gol sayısının en az 2 olmasına yüzde yetmiş sette üç ihtı %77,3 ihtimal veriyor.",
+    ):
+        with pytest.raises(ValueError, match="tekrarlanıyor|talimat"):
+            checked_coupon_reason(bad, {"market": "1,5 gol üst"}, {"toplam en az 2 gol": "%77,3"})
