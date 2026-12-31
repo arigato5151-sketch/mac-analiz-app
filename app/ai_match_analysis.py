@@ -2079,7 +2079,9 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
     if len(facts) == len(percentages) == 2:
         # The prompt specifies this same ordering. A third (computed)
         # percentage used to invalidate otherwise sound paired comparisons.
-        gap = r"[^.!?%\r\n]*"
+        # Bound the text between figures so decoding cannot consume the
+        # entire response budget while waiting for the next percentage.
+        gap = r"[^.!?%\r\n]{0,96}"
         # For nominal comparisons the last percentage completes the
         # sentence. Do not append a spurious passive verb.
         angle = evidence_angle(facts)
@@ -2091,7 +2093,7 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         between = gap
         if angle == "draw_risk" and sep and re.fullmatch(r"[\w -]+", home):
             lead = home + " "
-            between = r", [^.!?%,\r\n]+ ise "
+            between = r", bir [^.!?%,\r\n]{1,55} "
         elif angle == "scoring":
             lead = "Karşılıklı gol "
             if sep and re.fullmatch(r"[\w -]+", away):
@@ -2110,7 +2112,7 @@ def _write_nvidia_reason(
     # Keep punctuation in official names possible. Otherwise constrain the
     # writer at decoding time too, before the independent prose checks.
     if not re.search(r"[.!?]", context.get("Maç", "")):
-        sentence["pattern"] = r"^[^.!?\r\n]+\.$"
+        sentence["pattern"] = r"^[^.!?\r\n]{1,200}\.$"
     properties = dict.fromkeys(fields, sentence)
     properties["gerekce_1"] = _first_reason_schema(context, sentence)
     raw = generate_match_analysis(
@@ -2120,7 +2122,7 @@ def _write_nvidia_reason(
         json_mode=True, strict_json_schema=True,
         response_schema={"type": "object", "required": fields,
                          "properties": properties},
-        request_timeout_seconds=int(provider.get("request_timeout_seconds", 90)),
+        request_timeout_seconds=int(provider.get("reason_timeout_seconds", provider.get("request_timeout_seconds", 90))),
         instructions_override=(
             "Türkçe spor editörüsün. Her JSON alanı en az 35 karakter, 10–24 kelimelik "
             "tek bir bağımsız cümle olsun. Her cümlede en az bir takımın tam adını yaz. "
@@ -2262,12 +2264,16 @@ def _complete_nvidia_coupons(
     plans = pair_writing_plans([(candidate, evidence[ref]) for ref, candidate in picks], legs)
     jobs = [(ref, candidate, sources, context)
             for (ref, candidate), (context, sources) in zip(picks, plans)]
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    # Limit simultaneous Super calls. A slow writer must never trigger a
+    # replacement selection or an automatic second writing attempt.
+    with ThreadPoolExecutor(max_workers=2) as pool:
         replies = [pool.submit(_write_nvidia_reason, ctx, provider) for _, _, _, ctx in jobs]
         for (ref, candidate, sources, brief), reply in zip(jobs, replies):
             try:
                 alternatives = reply.result()
             except (MatchAnalysisAIError, ValueError) as exc:
+                for pending in replies:
+                    pending.cancel()
                 raise ValueError(f"{ref} için NVIDIA gerekçe yazamadı. {exc}") from exc
             other_names = team_names.difference(candidate["match"].split(" – "))
             # Choose only verbatim prose from this pick's single writing response.
