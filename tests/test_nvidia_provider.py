@@ -645,3 +645,13 @@ def test_saved_market_history_changes_primary_sentence_structure():
         schema = ai._first_reason_schema(brief, {"pattern": "unused"})
         assert re.fullmatch(schema["pattern"], new)
         assert not ai.repeated_pattern(ai.reason_pattern(new, match), history)
+
+
+def test_history_guided_mean_is_bound_to_correct_team():
+    brief = {"Maç": "Derby – Blackburn", "İstatistik": {
+        "Blackburn beklenen gol": "1,12", "gol beklentisi ve pazar sınırı": "1,12 < 1,5"}}
+    ai._vary_repeated_brief(brief, [("beklenen", "gol")])
+    pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
+    good = "Blackburn için hesaplanan gol beklentisi 1,12 ile 1,5 gol sınırının altında kalıyor."
+    assert re.fullmatch(pattern, good)
+    assert not re.fullmatch(pattern, good.replace("Blackburn", "Derby"))

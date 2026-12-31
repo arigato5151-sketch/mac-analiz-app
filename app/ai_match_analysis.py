@@ -2087,6 +2087,22 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
                  for k in facts if k.endswith((" galibiyeti", " yenilmeme olasılığı"))), "")
     home, sep, away = context.get("Maç", "").partition(" – ")
     safe_fixture = sep and all(re.fullmatch(r"[\w -]+", team) for team in (home, away))
+    comparison = facts.get("gol beklentisi ve pazar sınırı", "").split()
+    if safe_fixture and len(comparison) == 3 and context.get("gerekce_1", context).get("Odak") == "eşik":
+        value, sign, limit = comparison
+        label = next(k for k in facts if k.endswith(" beklenen gol"))
+        subject = label.removesuffix(" beklenen gol")
+        if subject == "Maç toplamı":
+            prefix = home + " (ile|ve) " + away + " (maçında|karşılaşmasında) iki takım için"
+        elif subject in (home, away):
+            prefix = subject + " için"
+        else:
+            return sentence
+        return {"type": "string", "pattern": (
+            "^" + prefix + " (hesaplanan |tahmini )?gol beklentisi " + value + " ile "
+            + limit + " gol (eşiğinin|sınırının) " + ("altında" if sign == "<" else "üzerinde")
+            + r"( kalıyor)?\.$"
+        )}
     if safe_fixture and context.get("gerekce_1", context).get("Odak") == "kazanan" and len(percentages) == 2:
         return {"type": "string", "pattern": (
             "^Model,? " + home + " galibiyetine " + percentages[0] + ", " + away
@@ -2314,6 +2330,13 @@ def _vary_repeated_brief(context, previous_patterns):
     first = context.get("gerekce_1", context)
     facts = first.get("İstatistik", {})
     if not previous_patterns:
+        return
+    if "gol beklentisi ve pazar sınırı" in facts and any("beklentisi" in p or "beklenen" in p for p in previous_patterns):
+        first["Odak"] = "eşik"
+        first["Soru"] = (
+            "Takım veya maç adını kullan. Gol beklentisini verilen gol sınırıyla "
+            "tek cümlede karşılaştır. Önce beklentiyi, sonra sınırı yaz. Ek yorum yapma."
+        )
         return
     if evidence_angle(facts) == "team_range" and any("atma" in p and "fazla" in p for p in previous_patterns):
         first["Odak"] = "takım"
