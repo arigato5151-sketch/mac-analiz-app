@@ -2097,6 +2097,11 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         lead = ""
         home, sep, away = context.get("Maç", "").partition(" – ")
         between = gap
+        if context.get("gerekce_1", context).get("Odak") == "puan":
+            return {"type": "string", "pattern": (
+                r"^[^.!?%\r\n]{1,55} puan [^.!?%\r\n]{1,70}" + percentages[0]
+                + r"[^.!?%\r\n]{3,75}" + percentages[1] + r"\.$"
+            )}
         if angle == "draw_risk" and sep and re.fullmatch(r"[\w -]+", home):
             lead = home + " "
             between = r", bir [^.!?%,\r\n]{1,55} "
@@ -2233,9 +2238,12 @@ def _vary_repeated_brief(context, previous_patterns):
     elif "beraberlik" in facts and any(
         "galibiyeti" in p and "beraberlik" in p for p in previous_patterns
     ):
-        first["Soru"] += (
-            " Önce takımın puan alabileceği iki farklı yol olduğunu belirt. "
-            "Ardından her sonucun yüzdesini sırayla açıkla. Yalnızca yüzdeleri sıralama."
+        first["Odak"] = "puan"
+        details = ", ".join(f"{label} {value}" for label, value in facts.items())
+        first["Soru"] = (
+            "Takımın adıyla başla. İlk bölümde 'puan alabileceği iki sonuç' ifadesini kullan. "
+            f"Ardından iki nokta koy ve şu olasılıkları sırayla açıkla: {details}. "
+            "İkinci yüzdeden sonra nokta koy."
         )
 
 
