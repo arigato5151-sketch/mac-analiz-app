@@ -567,3 +567,17 @@ def test_different_streaks_on_one_coupon_get_different_evidence():
     assert not repeated_pattern(reason_pattern(
         "Alverca galibiyetine verilen %48,4 paya %24,3 beraberlik ihtimali de ekleniyor.", "Estoril – Alverca"
     ), [first])
+
+
+def test_unbeaten_and_double_chance_language():
+    c = {"match": "Millwall – Wolves", "market": "1X", "settlement": {"kind": "double_chance", "outcome": "1X"}}
+    facts = {"Millwall galibiyeti": "%44,8", "beraberlik": "%25,5"}
+    for bad in ("Millwall puan alabileceği iki sonuç: galibiyeti %44,8, beraberlik %25,5.",
+                "Millwall galibiyeti %44,8 ve beraberlik %25,5 ihtimali taşıyor ve puan alabileceği iki sonuç bu iki durumdur."):
+        with pytest.raises(ValueError, match="tekrarlı"):
+            checked_coupon_reason(bad, c, facts)
+    source = {"Millwall yenilmeme olasılığı": "%70,3"}
+    good = "Millwall için bu karşılaşmada yenilmeme olasılığı %70,3."
+    assert checked_coupon_reason(good, c, source) == good
+    with pytest.raises(ValueError):
+        checked_coupon_reason(good.replace("Millwall", "Wolves"), c, source)

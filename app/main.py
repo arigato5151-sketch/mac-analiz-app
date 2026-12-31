@@ -1747,7 +1747,7 @@ def render_auto_coupon(
             "İlk önerilerin kaçının geçerli olduğu ve önceki önerilerin neden atlandığı gösterilir. "
             "Takım adı, sayılar ve olasılık ifadelerinin Türkçesi denetlenir. "
             "Kazanan çıktığını ve beraberlik olmadığını aynı cümlede tekrarlayan öneriler elenir. "
-            "Tek takımın gol serisine bugünkü rakip eklenmez. Çifte şansta puan getiren sonuçlar açıklanır. "
+            "Tek takımın gol serisine bugünkü rakip eklenmez. Çifte şansta yenilmeme olasılığı da incelenir. "
             "Tekrarlanan seriler için alternatif veriler aranır. Cümle kalıpları ve bitişleri son 100 kayıtlı gerekçeyle karşılaştırılır. "
             "Eksik veya geçersiz yanıt otomatik tamamlanmaz."
         )

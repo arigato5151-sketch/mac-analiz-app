@@ -2077,6 +2077,8 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
             r"^[^.!?\r\n]+ " + size + " maçının tamamında " + ending + r"\.$"
         )}
     percentages = [p for p in facts.values() if re.fullmatch(r"%\d{1,3},\d", str(p))]
+    if len(percentages) == 1 and evidence_angle(facts) == "unbeaten":
+        return {"type": "string", "pattern": r"^[^.!?%\r\n]+(yenilme|kaybetme)[^.!?%\r\n]+ " + percentages[0] + r"\.$"}
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
         if context.get("gerekce_1", context).get("Yüzde konumu") == "son":
             return {"type": "string", "pattern": r"^[^.!?%\r\n]{1,160} " + percentages[0] + r"\.$"}
@@ -2097,11 +2099,6 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         lead = ""
         home, sep, away = context.get("Maç", "").partition(" – ")
         between = gap
-        if context.get("gerekce_1", context).get("Odak") == "puan":
-            return {"type": "string", "pattern": (
-                r"^[^.!?%\r\n]{1,55} puan [^.!?%\r\n]{1,70}" + percentages[0]
-                + r"[^.!?%\r\n]{3,75}" + percentages[1] + r"\.$"
-            )}
         if angle == "draw_risk" and sep and re.fullmatch(r"[\w -]+", home):
             lead = home + " "
             between = r", bir [^.!?%,\r\n]{1,55} "
@@ -2256,12 +2253,11 @@ def _vary_repeated_brief(context, previous_patterns):
     elif "beraberlik" in facts and any(
         "galibiyeti" in p and "beraberlik" in p for p in previous_patterns
     ):
-        first["Odak"] = "puan"
         details = ", ".join(f"{label} {value}" for label, value in facts.items())
         first["Soru"] = (
-            "Takımın adıyla başla. İlk bölümde 'puan alabileceği iki sonuç' ifadesini kullan. "
-            f"Ardından iki nokta koy ve şu olasılıkları sırayla açıkla: {details}. "
-            "İkinci yüzdeden sonra nokta koy."
+            f"Şu olasılıkları sırayla karşılaştır: {details}. Takımın tam adını kullan. "
+            "İkinci ihtimali 'ise' ile ilkine bağla. İkinci yüzdeyle bitir. "
+            "Puan ya da iki sonuç hakkında açıklama ekleme."
         )
 
 
