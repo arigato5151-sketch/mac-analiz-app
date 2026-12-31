@@ -2069,8 +2069,12 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
             and (" maçlarında toplam " in facts.get("Olay", "") or facts.get("Olay", "").endswith(" berabere kalmadı"))):
         # Require the genitive case for a complete series. The club, event
         # and sentence itself still come from the writer.
+        ending = r"[^.!?\r\n]+"
+        if facts["Olay"].endswith(" berabere kalmadı"):
+            # End with the outcome instead of restating it as a negative.
+            ending = r"(bir kazanan çıktı|bir taraf kazandı|kazanan belli oldu)"
         return {"type": "string", "pattern": (
-            r"^[^.!?\r\n]+ " + size + r" maçının tamamında [^.!?\r\n]+\.$"
+            r"^[^.!?\r\n]+ " + size + " maçının tamamında " + ending + r"\.$"
         )}
     percentages = [p for p in facts.values() if re.fullmatch(r"%\d{1,3},\d", str(p))]
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":

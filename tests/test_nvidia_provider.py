@@ -222,6 +222,11 @@ def test_complete_series_first_draft_requires_correct_genitive():
     assert not re.fullmatch(partial["pattern"], line.replace("4’ünde", "dörtünde"))
     assert not re.fullmatch(partial["pattern"], line.replace("4’ünde", "3’ünde"))
     assert not re.fullmatch(partial["pattern"], line.replace("bir kazanan çıktı", "beraber kalmadı"))
+    facts["Olayın görüldüğü maç sayısı"] = "5"
+    complete = ai._first_reason_schema({"İstatistik": facts}, sentence)
+    line = "Al-Fayha'nın son 5 maçının tamamında bir kazanan çıktı."
+    assert re.fullmatch(complete["pattern"], line)
+    assert not re.fullmatch(complete["pattern"], line[:-1] + " ve beraberlik olmadı.")
 
 
 def test_goal_range_first_draft_leads_with_the_exact_probability():

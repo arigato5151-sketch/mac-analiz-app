@@ -709,6 +709,10 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                 if not aligned or not re.search(below if under else above, comparison):
                     raise ValueError("Gol beklentisi ile pazar sınırının yönü doğrulanamadı.")
     if rule.get("kind") == "double_chance":
+        if (rule.get("outcome") == "12"
+                and re.search(r"\b(?:kazanan çıktı|bir taraf kazandı|kazanan belli oldu)\b", text)
+                and re.search(r"\b(?:beraberlik (?:olmadı|çıkmadı|görülmedi|yaşanmadı)|berabere bitmedi)\b", text)):
+            raise ValueError("Kazanan çıktığı ve beraberlik olmadığı aynı bilgiyi tekrarlıyor.")
         if _DRAW in facts and set(facts) <= {_DRAW, _WINNER}:
             draw = re.search(r"\b(?:beraberli[kğ]|berabere)", text)
             winner = re.search(r"\b(?:kazan\w*|galibiyet\w*|berabere bitme[yz]\w*|eşitliğin bozul\w*)\b", text)
