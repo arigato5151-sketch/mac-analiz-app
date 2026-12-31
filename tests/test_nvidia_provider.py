@@ -655,3 +655,17 @@ def test_history_guided_mean_is_bound_to_correct_team():
     good = "Blackburn için hesaplanan gol beklentisi 1,12 ile 1,5 gol sınırının altında kalıyor."
     assert re.fullmatch(pattern, good)
     assert not re.fullmatch(pattern, good.replace("Blackburn", "Derby"))
+
+
+def test_score_alternative_is_not_a_score_probability():
+    c = {"match": "Derby – Blackburn", "market": "3,5 gol alt",
+         "settlement": {"kind": "total_goals", "outcome": "alt", "line": 3.5}}
+    facts = {"seçimi destekleyen en olası skor": "1-1", "seçimin gerçekleşme olasılığı": "%75,0"}
+    ctx = {"gerekce_3": {}}
+    sources = [{}, {}, {}]
+    ai._score_alternative(ctx, sources, facts, c, [("gol",)])
+    assert sources[2] == facts
+    good = "Derby ile Blackburn maçında 3,5 gol altı olasılığı %75,0 ve bu aralığa uyan örnek skor 1-1."
+    assert ai.checked_coupon_reason(good, c, facts) == good
+    with pytest.raises(ValueError):
+        ai.checked_coupon_reason("Derby ile Blackburn maçında %75,0 olasılıkla 1-1 örnek skor ve 3,5 gol altı bekleniyor.", c, facts)

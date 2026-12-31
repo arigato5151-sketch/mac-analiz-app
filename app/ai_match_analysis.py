@@ -2216,7 +2216,7 @@ def _write_nvidia_reason(
     raw = generate_match_analysis(
         context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
         provider=provider["provider"], base_url=provider["base_url"],
-        extra_body=provider.get("extra_body"), max_output_tokens=768,
+        extra_body=provider.get("extra_body"), max_output_tokens=1024,
         json_mode=True, strict_json_schema=True,
         response_schema={"type": "object", "required": fields,
                          "properties": properties},
@@ -2323,6 +2323,27 @@ def _fresh_evidence(candidate, facts, previous_patterns):
         return facts
     return {k: v for k, v in facts.items()
             if not (k.startswith("Son maçlarda ") and v in ("3/3", "4/4", "5/5"))}
+
+
+def _score_alternative(context, sources, evidence, candidate, previous_patterns):
+    """Give the writer an independent, measured alternative to saturated goal briefs."""
+    if not previous_patterns or (candidate.get("settlement") or {}).get("kind") not in ("total_goals", "team_goals"):
+        return
+    score = "seçimi destekleyen en olası skor"
+    chance = "seçimin gerçekleşme olasılığı"
+    if not (evidence.get(score) and evidence.get(chance) and "gerekce_3" in context):
+        return
+    if sources[2] not in sources[:2] and evidence_angle(sources[2]) != "goal_mean":
+        return
+    sources[2] = {score: evidence[score], chance: evidence[chance]}
+    context["gerekce_3"] = {
+        "İstatistik": sources[2],
+        "Soru": (
+            "Önce seçilen gol aralığının olasılığını ver, ardından bu aralığa uyan en olası skoru "
+            "örnek olarak göster. Yüzde yalnızca gol seçimine ait. Skora olasılık atama. "
+            "İki takımın adını kullan. Skor ev sahibi önce olacak şekilde aynen yazılmalı."
+        ),
+    }
 
 
 def _vary_repeated_brief(context, previous_patterns):
@@ -2467,7 +2488,8 @@ def _complete_nvidia_coupons(
         for ref, candidate in picks
     ], legs)
     comparisons = 0
-    for context, sources in plans:
+    for (ref, selected_pick), (context, sources) in zip(picks, plans):
+        _score_alternative(context, sources, evidence[ref], selected_pick, previous_patterns)
         _vary_repeated_brief(context, previous_patterns)
         if "beraberlik" in sources[0] and len(sources[0]) == 2:
             if comparisons % 2:
