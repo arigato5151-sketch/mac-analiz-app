@@ -685,6 +685,13 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
             support.update(numbers)
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
+    if set(facts) == {"seçimi destekleyen en olası skor", "seçimin gerçekleşme olasılığı"}:
+        score = facts["seçimi destekleyen en olası skor"]
+        probability = facts["seçimin gerçekleşme olasılığı"]
+        if (probability not in reason or score not in reason or reason.index(score) < reason.index(probability)
+                or "gol" not in text or not re.search(r"\b(?:örnek\w*|senaryo\w*|uygun|uyan|uyumlu)\b", text)
+                or re.search(r"%[\d,]+\s+(?:olasılıkla|ihtimalle)\s+\d+-\d+", text)):
+            raise ValueError("Gol seçiminin olasılığı ve örnek skor ayrı açıklanmalı.")
     if rule.get("kind") == "double_chance" and rule.get("outcome") in ("1X", "X2"):
         if re.search(r"\bkarşılaştır(?:ır|ıyor|mak|ılır)\b", text):
             raise ValueError("Karşılaştırma talimatı gerekçe olarak kullanılamaz.")
