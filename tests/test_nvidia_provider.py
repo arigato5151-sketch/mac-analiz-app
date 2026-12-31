@@ -607,4 +607,4 @@ def test_goal_range_after_both_percentage_positions():
     brief = {"İstatistik": {"toplam en fazla 2 gol": "%64,2"}}
     ai._vary_repeated_brief(brief, [("sayı", "olasılıkla"), ("toplam", "gol", "sayı")])
     pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
-    assert re.fullmatch(pattern, "Model West Brom ile Stoke City maçında toplam en fazla 2 gol çıkmasına %64,2 ihtimal veriyor.")
+    assert re.fullmatch(pattern, "Model West Brom ile Stoke City maçında toplam gol sayısının en fazla 2 olmasına %64,2 ihtimal veriyor.")
