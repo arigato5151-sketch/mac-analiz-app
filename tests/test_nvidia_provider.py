@@ -604,7 +604,7 @@ def test_invalid_isolated_reason_stops_whole_pair(monkeypatch, bad):
 
 def test_goal_range_after_both_percentage_positions():
     import re
-    brief = {"İstatistik": {"toplam en fazla 2 gol": "%64,2"}}
+    brief = {"Maç": "West Brom – Stoke City", "İstatistik": {"toplam en fazla 2 gol": "%64,2"}}
     ai._vary_repeated_brief(brief, [("sayı", "olasılıkla"), ("toplam", "gol", "sayı")])
     pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
     assert re.fullmatch(pattern, "Model West Brom ile Stoke City maçında toplam gol sayısının en fazla 2 olmasına %64,2 ihtimal veriyor.")

@@ -295,7 +295,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             club, _, event = facts["Olay"].partition(" maçlarında ")
             question = (
                 f"Yalnız {club} adını an. '{event}' bilgisini 'son {games} maçının {frequency}' "
-                "ifadesiyle ver. Bu maçların her birindeki toplam gol sayısından söz et. "
+                "ifadesiyle ver. Gol sınırını yalnız bir kere yaz. İkinci bir açıklama ekleme. "
                 "Bahis adını tekrarlama, ek yorum yapma."
             )
             if hits == games:
@@ -400,7 +400,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         )
         if rule.get("outcome") == "12":
             question += (
-                "Bir tarafın kazanma beklentisini galibiyet paylarıyla açıkla. "
+                "Cümleye 'Galibiyet olasılığı' veya 'Kazanma şansı' ile başla. "
                 "Önce ev sahibinin, sonra deplasman takımının adını ve kazanma şansını ver. "
                 "Yabancı takım adlarına ek getirmeden 'için' edatını kullan. "
                 "Cümleyi ikinci takımın yüzdesiyle bitir. Ek sonuç cümleciği yazma."
@@ -607,6 +607,10 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if not turkish_commentary(reason, {"medium": [{"reason": reason, "market": market}]}):
         raise ValueError("Gerekçe Türkçe dil veya futbol terimi kontrolünden geçmedi.")
     text = reason.lower().replace("i̇", "i")
+    if re.search(r"\b(?:diye bit\w*|şeklinde yaz\w*|cümleyi|talimat\w*|yüzde (?:on|yirmi|otuz|kırk|elli|altmış|yetmiş|seksen|doksan))\b", text):
+        raise ValueError("Gerekçede yazım talimatı veya yazıyla aktarılan yüzde var.")
+    if len(re.findall(r"\ben (?:az|fazla)\s+(?:\d+|bir|iki|üç|dört|beş)\b", text)) > 1:
+        raise ValueError("Gol sınırı aynı cümlede tekrarlanıyor.")
     if re.search(r"\b(?:stadyum\w*|statta|stadı\w*|stadium)\b", text):
         raise ValueError("Maç verilerinde stadyum bilgisi yok.")
     # The final nonzero units digit determines the Turkish genitive.
@@ -730,6 +734,8 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
                              f"Eksik değerler: {', '.join(missing_percentages)}.")
         if rule.get("outcome") == "12" and len(outcomes) == 2:
             _check_team_percentages(reason, {k.removesuffix(" galibiyeti"): v for k, v in outcomes.items()})
+            if not re.search(r"\b(?:galibiyet|kazanma|kazanır|kazanabil)\w*", text):
+                raise ValueError("Yüzdelerin galibiyet olasılığı olduğu açıklanmalı.")
     if rule.get("kind") in ("total_goals", "team_goals") and "line" in rule:
         threshold = int(rule["line"]) + int(rule["outcome"] == "üst")
         allowed.add(str(threshold))
