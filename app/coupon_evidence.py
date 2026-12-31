@@ -346,7 +346,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         direction = "altında" if rule["outcome"] == "alt" else "üzerinde"
         question = (
             f"{candidate['match']} karşılaşmasında {target} {line} gol eşiğiyle karşılaştır. "
-            f"Önce {subject} için {expectation} gol beklentisini belirt. Bu beklentinin "
+            f"İki takım için toplam {expectation} gol bekleniyor. Bu değerin "
             f"{line} gol sınırının {direction} kaldığını tek yüklemle açıkla. İki takımın da adını yaz. "
             "Beklentinin kime ait olduğunu açıkça belirt. Seçimle ilgili ek yorum yapma."
         )
