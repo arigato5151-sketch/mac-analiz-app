@@ -269,10 +269,10 @@ def test_previous_patterns_change_the_request_without_disclosing_past_reasons():
     assert "özel" not in str(brief)
     brief = {"İstatistik": {"beraberlik": "%23,6", "Felgueiras 1932 galibiyeti": "%45,7"}, "Soru": ""}
     ai._vary_repeated_brief(brief, prior)
-    assert "puan" in brief["Soru"]
+    assert "ise" in brief["Soru"]
     pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
-    assert not re.fullmatch(pattern, "Felgueiras 1932 için beraberlik %23,6, galibiyet %45,7.")
-    assert re.fullmatch(pattern, "Felgueiras 1932 için puan getiren iki sonuç var, beraberlik %23,6 ve galibiyet %45,7.")
+    assert "puan alabileceği" not in brief["Soru"]
+    assert re.fullmatch(pattern, "Felgueiras 1932 için beraberlik ihtimali %23,6, galibiyet şansı ise %45,7.")
 
 
 def test_goal_range_first_draft_leads_with_the_exact_probability():

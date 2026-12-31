@@ -381,6 +381,10 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             "Önce ev sahibi için kendi yüzdesini ver, virgülden sonra deplasman takımı için kendi yüzdesini ver. "
             "Ortak olasılık hesaplama. Cümleyi ikinci yüzdeyle bitir."
         )
+    elif topic == "yenilmeme":
+        question = ("Takımın bu maçtan yenilmeden ayrılma olasılığını tek yüzdeyle açıkla. "
+                    "Takımın adını belirt. Yenilmeme veya kaybetmeme ifadesini kullan. "
+                    "Rakibe geçmiş sonuç atfetme. Cümleyi yüzdeyle bitir.")
     elif topic.startswith("çifte şans"):
         pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
         question = (
@@ -396,8 +400,8 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             )
         else:
             question += (
-                "Takımın puan alabileceği iki sonucu adlandır. Takım adını ve her sonucun ihtimalini "
-                "isim cümlesinde yaz. Son yüzdeden hemen sonra nokta koy. "
+                "Takım adıyla birlikte kazanma şansını ve maçın berabere bitme ihtimalini "
+                "doğrudan karşılaştır. Puan, iki sonuç ve iki durum ifadelerini kullanma. Son yüzdeden hemen sonra nokta koy. "
                 "Stadyum, şehir veya saha bilgisi ekleme. Maç henüz başlamadı."
             )
     elif topic.startswith("olası skor"):
@@ -443,6 +447,11 @@ def writing_plan(
         if "seçimin gerçekleşme olasılığı" in remaining:
             contrast[_WINNER] = remaining["seçimin gerçekleşme olasılığı"]
         topics.append(("beraberlik riski", contrast))
+    if (rule and rule.get("kind") == "double_chance" and rule.get("outcome") in ("1X", "X2")
+            and "seçimin gerçekleşme olasılığı" in remaining and len(topics) < 3):
+        club = next((k.removesuffix(" galibiyeti") for k in evidence if k.endswith(" galibiyeti")), "")
+        if club:
+            topics.append(("yenilmeme", {club + " yenilmeme olasılığı": remaining["seçimin gerçekleşme olasılığı"]}))
     if len(topics) == 1:
         return brief, [primary] * 3
     if len(topics) == 2:
@@ -458,6 +467,8 @@ def evidence_angle(source: dict[str, str]) -> str:
     """Classify the verified fact used by one reply, independently of wording."""
     if "gol beklentisi ve pazar sınırı" in source or "Maç toplamı beklenen gol" in source:
         return "goal_mean"
+    if any(k.endswith(" yenilmeme olasılığı") for k in source):
+        return "unbeaten"
     if _DRAW in source:
         return "draw_risk"
     if any(k.startswith(("toplam en fazla ", "toplam en az ")) for k in source):
@@ -641,6 +652,12 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
     for event in facts:
+        if event.endswith(" yenilmeme olasılığı"):
+            club = event.removesuffix(" yenilmeme olasılığı")
+            if not (re.search(rf"(?<!\w){re.escape(club)}(?!\w)", reason, re.I)
+                    and re.search(r"\b(?:yenilme(?:me|den|z)|kaybetme(?:me|den|z))", text)
+                    and _figures(facts[event]) <= cited):
+                raise ValueError("Yenilmeme olasılığı doğru takım ve yüzdeyle belirtilmeli.")
         if event.startswith(("toplam en fazla ", "toplam en az ")):
             # Accept natural Turkish word order, while still requiring the
             # exact bound for the match total, never an individual club.
@@ -668,6 +685,10 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     if rule.get("kind") == "double_chance" and any(k.endswith("galibiyeti") for k in facts):
         if re.search(r"\bpuan (?:getirdi|aldı|kazandı|kazandırdı|çıkardı)\b", text):
             raise ValueError("Oynanmamış maçta puan kazanılmış gibi anlatılamaz.")
+        if "beraberlik" in facts and re.search(
+            r"\bpuan alabileceği iki sonuç\b|\bbu iki durum\w*|\biki sonuç da bu\b|\bihtimali taşıyor ve\b", text
+        ):
+            raise ValueError("Çifte şans gerekçesinde bozuk veya tekrarlı Türkçe anlatım.")
         outcomes = {k: v for k, v in facts.items() if k == "beraberlik" or k.endswith("galibiyeti")}
         missing_percentages = [v for v in outcomes.values() if not _figures(v) <= cited]
         if missing_percentages:

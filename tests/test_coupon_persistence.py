@@ -199,6 +199,8 @@ def test_nvidia_only_never_reuses_another_providers_pending_coupon(monkeypatch):
 
     def write(ctx, provider):
         home = ctx["Maç"].split(" – ")[0]
+        if home + " yenilmeme olasılığı" in ctx.get("gerekce_1", ctx)["İstatistik"]:
+            return [f"{home} için bu maçta yenilmeme olasılığı %80,0."]
         side = 0 if "1" in home else 1
         if "2,5" in ctx["Seçim"]:
             facts = ctx["gerekce_1"]["İstatistik"]
