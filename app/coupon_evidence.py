@@ -545,6 +545,13 @@ def reason_pattern(reason: str, fixture: str) -> tuple[str, ...]:
         text = re.sub(rf"(?<!\w){re.escape(team)}(?!\w)(?:[’']\w+)?", " takımadı ", text)
     text = re.sub(r"takımadı(?:\s+(?:(?:ile|ve|[–—-])\s+)?takımadı)+", "takımadı", text)
     text = re.sub(r"%?\d+(?:[.,:/–-]\d+)*%?(?:[’']\w+)?", " sayı ", text)
+    # Short probability statements otherwise evade the seven-word similarity check.
+    text = re.sub(r"\btakımadı\s+united\b", "takımadı", text)
+    if re.fullmatch(
+        r"\s*takımadı\s+için\s+(?:bu maçtan )?(?:yenilmeden ayrılma|yenilmeme|kaybetmeme) "
+        r"(?:olasılığı|ihtimali|şansı)\s+sayı\s*\.?\s*", text
+    ):
+        return ("takımadı", "için", "yenilmeme", "olasılığı", "sayı")
     return tuple(re.findall(r"\w+", text))
 
 
