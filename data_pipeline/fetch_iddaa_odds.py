@@ -86,6 +86,7 @@ IDDAA_COMPETITION_IDS: dict[int, int] = {
     206: 1983,  # Türkiye Kupası
     90: 1862,  # Netherlands KNVB Beker
     147: 58091,  # Belgium Cup
+    96: 1904,  # Taça de Portugal (Portekiz Kupası, football)
 }
 REQUIRED_IDDAA_LEAGUES = set(IDDAA_COMPETITION_REFS) | {3, 848}
 
@@ -402,6 +403,10 @@ def competition_league_ids(competitions: list[dict[str, Any]]) -> dict[int, int]
         competition_ref: league_id
         for league_id, competition_ref in IDDAA_COMPETITION_REFS.items()
     }
+    league_by_competition_id = {
+        competition_id: league_id
+        for league_id, competition_id in IDDAA_COMPETITION_IDS.items()
+    }
     result: dict[int, int] = {}
     for competition in competitions:
         if str(competition.get("si", "")) != "1":
@@ -415,7 +420,7 @@ def competition_league_ids(competitions: list[dict[str, Any]]) -> dict[int, int]
         # Prefer the stable API-Football ref where available. Fall back to
         # verified IdDaa catalogue IDs for leagues whose cref is provider-local.
         if league_id is None:
-            league_id = IDDAA_COMPETITION_IDS.get(own_competition_id)
+            league_id = league_by_competition_id.get(own_competition_id)
         if league_id is None and own_competition_id in {1220, 1219, 1221}:
             league_id = 144
         if league_id is None and own_competition_id == 57705:

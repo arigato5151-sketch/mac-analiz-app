@@ -2059,6 +2059,12 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
     if "pattern" not in sentence:
         return sentence
     size = facts.get("İncelenen son maç sayısı")
+    hits = facts.get("Olayın görüldüğü maç sayısı")
+    if ((hits, size) in (("3", "4"), ("4", "5"))
+            and facts.get("Olay", "").endswith(" berabere kalmadı")):
+        return {"type": "string", "pattern": (
+            r"^[^.!?\r\n]+ " + size + r" maç(ın|ının) " + hits + r"['’]ünde bir kazanan çıktı\.$"
+        )}
     if (size in ("3", "4", "5") and size == facts.get("Olayın görüldüğü maç sayısı")
             and (" maçlarında toplam " in facts.get("Olay", "") or facts.get("Olay", "").endswith(" berabere kalmadı"))):
         # Require the genitive case for a complete series. The club, event
@@ -2074,7 +2080,24 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
         # The prompt specifies this same ordering. A third (computed)
         # percentage used to invalidate otherwise sound paired comparisons.
         gap = r"[^.!?%\r\n]*"
-        return {"type": "string", "pattern": "^" + gap + gap.join(percentages) + gap + r"\.$"}
+        # For nominal comparisons the last percentage completes the
+        # sentence. Do not append a spurious passive verb.
+        angle = evidence_angle(facts)
+        nominal = angle in {"draw_risk", "scoring"} or "beraberlik" in facts
+        # A short nominal comparison can otherwise omit the subject entirely.
+        # Only insert literal team names safe in the provider's regex dialect.
+        lead = ""
+        home, sep, away = context.get("Maç", "").partition(" – ")
+        between = gap
+        if angle == "draw_risk" and sep and re.fullmatch(r"[\w -]+", home):
+            lead = home + " "
+            between = r", [^.!?%,\r\n]+ ise "
+        elif angle == "scoring":
+            lead = "Karşılıklı gol "
+            if sep and re.fullmatch(r"[\w -]+", away):
+                between = ", " + away + " " + gap
+        tail = "" if nominal else gap
+        return {"type": "string", "pattern": "^" + lead + gap + between.join(percentages) + tail + r"\.$"}
     return sentence
 
 
@@ -2093,7 +2116,7 @@ def _write_nvidia_reason(
     raw = generate_match_analysis(
         context, api_key=provider["api_key"], model=NVIDIA_REASON_MODEL,
         provider=provider["provider"], base_url=provider["base_url"],
-        extra_body=provider.get("extra_body"), max_output_tokens=512,
+        extra_body=provider.get("extra_body"), max_output_tokens=768,
         json_mode=True, strict_json_schema=True,
         response_schema={"type": "object", "required": fields,
                          "properties": properties},
@@ -2110,6 +2133,8 @@ def _write_nvidia_reason(
             "Her alan tek başına okunacak. Sayıları alanlar arasında paylaştırma. "
             "Her cümlede o maçı ayırt eden bulguyu öne çıkar. Veri etiketlerini cümleye yapıştırma. "
             "Doğal, yalın Türkçe kullan. Takım adlarına gereken ekleri getir, yüklemleri değiştir. "
+            "Olasılık bildirirken modelin neye hangi ihtimali verdiğini doğrudan anlat. "
+            "Yüzdeleri isim cümlesiyle aktar. Gereksiz edilgen fiil ekleme. "
             "Gereksiz 'olarak değerlendirilebilir' ve 'olarak tahmin edilir' kalıplarından kaçın. "
             "Seçimin desteklendiğini söylemek yerine nedenini açıkla. Kesinlik iddia etme. "
             "Ondalık sayılarda virgül kullan. Yalnız cümlenin sonunda tek nokta kullan. "

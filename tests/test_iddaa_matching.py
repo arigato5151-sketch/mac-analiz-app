@@ -111,9 +111,23 @@ def test_odds_diagnostics_classify_missing_prices_with_fixture_reasons() -> None
     assert rows[2]["reason_detail"]["related_unmatched_events"][0]["event_home"] == "Home Variant"
 
 
+def test_portugal_cup_bulletin_uses_verified_competition_and_existing_teams():
+    assert competition_league_ids([
+        {"i": 1904, "si": "1", "cref": 207, "n": "Portekiz Kupası"},
+        {"i": 59256, "si": "1", "cref": -59256, "n": "Portekiz Kupası"},
+    ]) == {1904: 96}
+    assert 96 in LEAGUES_BY_ID
+    teams = [{"id": 4744, "league_id": 96, "name": "Felgueiras 1932"},
+             {"id": 15130, "league_id": 96, "name": "Estrela"},
+             {"id": 4839, "league_id": 96, "name": "Estrela Vendas Novas"}]
+    identities, created = _team_ids(teams, [({"hn": "FC Felgueiras 1932", "an": "CF Estrela"}, 96)])
+    assert not created
+    assert identities == {"felgueiras 1932": 4744, "estrela": 15130}
+
+
 def test_cup_fixtures_without_iddaa_odds_are_tracked_separately() -> None:
-    assert {66, 96, 181}.issubset(LEAGUES_BY_ID)
-    assert {66, 96, 181}.isdisjoint(
+    assert {66, 181}.issubset(LEAGUES_BY_ID)
+    assert {66, 181}.isdisjoint(
         IDDAA_COMPETITION_IDS.keys()
     )
 
