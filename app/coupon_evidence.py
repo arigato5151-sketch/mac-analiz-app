@@ -323,6 +323,13 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
                 f"Önce takımı, ardından 'son {games} karşılaşmasının {frequency}' ifadesini kullan. Gol sayısını yazıyla ver. "
                 "En fazla veya en az ifadesini aynen koru. Attığı ve yediği golleri karıştırma."
             )
+        elif label.endswith(" yenilmedi") and hits == "4" and games == "5":
+            club = facts["Olay"].removesuffix(" yenilmedi")
+            question = (
+                f"{club} son 5 karşılaşmanın 4’ünde yenilmedi. Bunu yenilgisiz sahadan ayrılma "
+                "üzerinden anlat. Takımın yalnız verilen adını kullan. Kupa veya lig bilgisi ekleme. "
+                "Sayıları rakamla yaz, galibiyet sayısı çıkarma."
+            )
         elif label.endswith(" kazanamadı"):
             club = facts["Olay"].removesuffix(" kazanamadı")
             question += (
@@ -659,9 +666,11 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
     if rule.get("kind") == "double_chance" and rule.get("outcome") in ("1X", "X2"):
+        if re.search(r"\bkarşılaştır(?:ır|ıyor|mak|ılır)\b", text):
+            raise ValueError("Karşılaştırma talimatı gerekçe olarak kullanılamaz.")
         for team in candidate.get("match", "").split(" – "):
             if team and re.search(
-                rf"(?<!\w){re.escape(team)}\s+(?:bu (?:maçtan|maçta|karşılaşmadan) )?"
+                rf"(?<!\w){re.escape(team)}(?:\s+United)?\s+(?:bu (?:maçtan|maçta|karşılaşmadan) )?"
                 r"(?:kazanma|yenilmeme|kaybetmeme|yenilmeden ayrılma|puan alma) (?:şansı|olasılığı|ihtimali)",
                 reason, re.I
             ):

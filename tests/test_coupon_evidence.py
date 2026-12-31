@@ -595,3 +595,12 @@ def test_short_unbeaten_claims_match_across_expanded_club_names():
     from app.coupon_evidence import reason_pattern
     first = reason_pattern("Leeds United için yenilmeme olasılığı %79,4.", "Leeds – Everton")
     assert first == reason_pattern("West Brom için yenilmeden ayrılma olasılığı %71,5.", "West Brom – Stoke")
+
+
+def test_leeds_united_comparison_is_not_a_reason():
+    c = {"market": "1X", "match": "Leeds – Everton", "settlement": {"kind": "double_chance", "outcome": "1X"}}
+    with pytest.raises(ValueError, match="Karşılaştırma"):
+        checked_coupon_reason("Leeds United kazanma şansı %56,5 ile maçın berabere bitme ihtimalini %22,9 karşılaştırır.",
+                              c, {"Leeds galibiyeti": "%56,5", "beraberlik": "%22,9"})
+    good = "Leeds oynadığı son 5 karşılaşmanın 4’ünden yenilgisiz ayrıldı."
+    assert checked_coupon_reason(good, c, {"Son maçlarda Leeds yenilmedi": "4/5"}) == good
