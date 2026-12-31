@@ -1962,7 +1962,7 @@ def render_auto_coupon(
                 "date": selected_day.isoformat(),
                 "legs": legs,
                 "coupon_variant_set": ["balanced", "mixed"],
-                "market_diversity_version": 31,
+                "market_diversity_version": 32,
                 "provider": NVIDIA_MODEL if nvidia_only else "auto",
                 "priced_only": priced_only,
                 "minimum_odds": minimum_odds,
@@ -2072,6 +2072,10 @@ def render_auto_coupon(
                 st.session_state["ai_coupon_saved_nvidia"] = str(
                     variants[0].get("ai_model", "")
                 ).startswith("NVIDIA NIM:")
+                st.session_state["ai_coupon_writer_stats"] = [
+                    (pick.get("nvidia_read_retries", 0), pick.get("nvidia_writer_seconds", 0))
+                    for variant in variants for pick in variant["picks"]
+                ]
                 st.session_state["ai_coupon_reason_ranks"] = [
                     pick.get("nvidia_reason_rank") for variant in variants for pick in variant["picks"]
                 ]
@@ -2091,9 +2095,13 @@ def render_auto_coupon(
         ranks = st.session_state.pop("ai_coupon_reason_ranks", [])
         first_valid = st.session_state.pop("ai_coupon_first_valid", None)
         skipped = st.session_state.pop("ai_coupon_skipped", [])
+        stats = st.session_state.pop("ai_coupon_writer_stats", [])
         if st.session_state.pop("ai_coupon_saved_nvidia", False):
             st.caption("NVIDIA’nın ilk seçim yanıtı doğrulandı. Düzeltme isteği gönderilmedi. "
                        "Nemotron Super her seçimin gerekçesini ayrı yazdı.")
+            if stats:
+                st.caption(f"Zaman aşımı nedeniyle yinelenen gerekçe isteği sayısı {sum(r for r, _ in stats)}. "
+                           f"En uzun gerekçe süresi {max(s for _, s in stats):.1f} saniye.")
             if ranks and all(rank in (1, 2, 3) for rank in ranks):
                 if first_valid is not None:
                     st.caption(f"İlk gerekçe önerilerinin {first_valid}/{len(ranks)} tanesi tek başına doğrulamadan geçti.")
