@@ -430,6 +430,8 @@ def test_numbered_club_name_takes_its_spoken_genitive():
     facts = {"Son maçlarda Felgueiras 1932 berabere kalmadı": "5/5"}
     line = "Felgueiras 1932’nin son 5 maçının tamamında bir kazanan çıktı."
     assert checked_coupon_reason(line, pick, facts) == line
+    with pytest.raises(ValueError, match="aynı bilgiyi"):
+        checked_coupon_reason(line[:-1] + " ve beraberlik olmadı.", pick, facts)
     with pytest.raises(ValueError, match="Türkçe eki"):
         checked_coupon_reason(line.replace("’nin", "’nün"), pick, facts)
 
