@@ -327,7 +327,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
             club = facts["Olay"].removesuffix(" kazanamadı")
             question += (
                 f"Her cümlede {club} adını ve galibiyet alamadığını belirt. "
-                "Bu serinin rakibin puan alma şansı açısından anlamı nedir? Rakibi adıyla an."
+                "Yalnızca bu takımın serisini yaz. Bugünkü rakibi ekleme, nedensellik kurma."
             )
         else:
             question += "Hangi takımın ne yaptığını belirt. Yalnızca verilen istatistiği açıkla."
@@ -383,7 +383,7 @@ def writing_brief(candidate: dict[str, Any], topic: str, facts: dict[str, str]) 
         )
     elif topic == "yenilmeme":
         question = ("Takımın bu maçtan yenilmeden ayrılma olasılığını tek yüzdeyle açıkla. "
-                    "Takımın adını belirt. Yenilmeme veya kaybetmeme ifadesini kullan. "
+                    "Takımın adı ve 'için' ile başla. Yenilmeme veya kaybetmeme ifadesini kullan. "
                     "Rakibe geçmiş sonuç atfetme. Cümleyi yüzdeyle bitir.")
     elif topic.startswith("çifte şans"):
         pairs = " ve ".join(f"{label} ({value})" for label, value in facts.items())
@@ -651,6 +651,16 @@ def checked_coupon_reason(value: Any, candidate: dict[str, Any], facts: dict[str
             support.update(numbers)
     rule = candidate.get("settlement") or {}
     cited = _figures(reason)
+    if rule.get("kind") == "double_chance" and rule.get("outcome") in ("1X", "X2"):
+        for team in candidate.get("match", "").split(" – "):
+            if team and re.search(
+                rf"(?<!\w){re.escape(team)}\s+(?:bu (?:maçtan|maçta|karşılaşmadan) )?"
+                r"(?:kazanma|yenilmeme|kaybetmeme|yenilmeden ayrılma|puan alma) (?:şansı|olasılığı|ihtimali)",
+                reason, re.I
+            ):
+                raise ValueError("Takım adında tamlayan eki veya için eksik.")
+        if re.search(r"\bbu durum\b.*\bpuan alma şansını artır", text):
+            raise ValueError("Geçmiş seriden puan şansının arttığı çıkarılamaz.")
     if rule.get("kind") == "team_goals":
         for event in facts:
             if event.startswith("Son maçlarda "):

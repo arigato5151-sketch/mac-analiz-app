@@ -608,3 +608,18 @@ def test_goal_range_after_both_percentage_positions():
     ai._vary_repeated_brief(brief, [("sayı", "olasılıkla"), ("toplam", "gol", "sayı")])
     pattern = ai._first_reason_schema(brief, {"pattern": "unused"})["pattern"]
     assert re.fullmatch(pattern, "Model West Brom ile Stoke City maçında toplam gol sayısının en fazla 2 olmasına %64,2 ihtimal veriyor.")
+
+
+def test_1x_subject_and_comparison_grammar():
+    import re
+    for facts, good, bad in [
+        ({"West Brom galibiyeti": "%42,6", "beraberlik": "%28,9"},
+         "West Brom için kazanma şansı %42,6, beraberlik ihtimali ise %28,9.",
+         "West Brom için kazanma şansı %42,6 ise beraberlik ihtimali %28,9."),
+        ({"Wrexham yenilmeme olasılığı": "%69,7"},
+         "Wrexham için bu maçtan yenilmeden ayrılma olasılığı %69,7.",
+         "Wrexham bu maçtan yenilmeden ayrılma olasılığı %69,7."),
+    ]:
+        pattern = ai._first_reason_schema({"İstatistik": facts}, {"pattern": "unused"})["pattern"]
+        assert re.fullmatch(pattern, good)
+        assert not re.fullmatch(pattern, bad)

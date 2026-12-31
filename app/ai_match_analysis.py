@@ -2077,6 +2077,25 @@ def _first_reason_schema(context: dict, sentence: dict[str, str]) -> dict[str, s
             r"^[^.!?\r\n]+ " + size + " maçının tamamında " + ending + r"\.$"
         )}
     percentages = [p for p in facts.values() if re.fullmatch(r"%\d{1,3},\d", str(p))]
+    # Bind the subject without guessing a foreign name's Turkish suffix.
+    club = next((k.removesuffix(" galibiyeti").removesuffix(" yenilmeme olasılığı")
+                 for k in facts if k.endswith((" galibiyeti", " yenilmeme olasılığı"))), "")
+    if club and re.fullmatch(r"[\w -]+", club):
+        if len(percentages) == 2 and "beraberlik" in facts:
+            if context.get("gerekce_1", context).get("Odak") == "dağılım":
+                return {"type": "string", "pattern": (
+                    "^Model " + club + r" için [^.!?%\r\n]{3,62} " + percentages[0]
+                    + r", [^.!?%\r\n]{3,56} " + percentages[1] + r" (ihtimal|şans) veriyor\.$"
+                )}
+            return {"type": "string", "pattern": (
+                "^" + club + r" için [^.!?%\r\n]{3,68} " + percentages[0]
+                + r", [^.!?%\r\n]{3,65} ise " + percentages[1] + r"\.$"
+            )}
+        if len(percentages) == 1 and evidence_angle(facts) == "unbeaten":
+            return {"type": "string", "pattern": (
+                "^" + club + r" için [^.!?%\r\n]{0,50}(yenilme|kaybetme)[^.!?%\r\n]+ "
+                + percentages[0] + r"\.$"
+            )}
     if len(percentages) == 1 and evidence_angle(facts) == "unbeaten":
         return {"type": "string", "pattern": r"^[^.!?%\r\n]+(yenilme|kaybetme)[^.!?%\r\n]+ " + percentages[0] + r"\.$"}
     if len(facts) == len(percentages) == 1 and evidence_angle(facts) == "goal_range":
@@ -2267,7 +2286,7 @@ def _vary_repeated_brief(context, previous_patterns):
     ):
         details = ", ".join(f"{label} {value}" for label, value in facts.items())
         first["Soru"] = (
-            f"Şu olasılıkları sırayla karşılaştır: {details}. Takımın tam adını kullan. "
+            f"Şu olasılıkları sırayla karşılaştır: {details}. Takımın tam adı ve 'için' ile başla. "
             "İlk yüzdeden sonra virgül koy ve 'ise' bağlacını ikinci yüzdenin hemen önüne koy. "
             "Puan ya da iki sonuç hakkında açıklama ekleme."
         )
@@ -2349,8 +2368,19 @@ def _complete_nvidia_coupons(
         (candidate, _fresh_evidence(candidate, evidence[ref], previous_patterns))
         for ref, candidate in picks
     ], legs)
-    for context, _ in plans:
+    comparisons = 0
+    for context, sources in plans:
         _vary_repeated_brief(context, previous_patterns)
+        if "beraberlik" in sources[0] and len(sources[0]) == 2:
+            if comparisons % 2:
+                first = context.get("gerekce_1", context)
+                first["Odak"] = "dağılım"
+                first["Soru"] = (
+                    "Modelin bu takım için iki sonuca verdiği şansı belirtilen sırada yaz. "
+                    "Model özne olsun. Takım adından sonra için kullan. İkinci yüzdeden sonra "
+                    "şans veriyor diye bitir. Puan hakkında ek açıklama yapma."
+                )
+            comparisons += 1
     jobs = [(ref, candidate, sources, context)
             for (ref, candidate), (context, sources) in zip(picks, plans)]
     # Keep successful replies while a stalled writer reconnects.

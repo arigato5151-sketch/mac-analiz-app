@@ -1764,6 +1764,10 @@ def render_auto_coupon(
         "Yalnızca 1X (ev sahibi yenilmez)",
         help="Her iki kupon için yalnızca ev sahibi galibiyeti veya beraberlik pazarı kullanılır.",
     )
+    preview_1x = home_cover_only and st.checkbox(
+        "1X gerekçelerini kaydetmeden önizle",
+        help="Önceki maç seçimleri de aday olabilir. Gerekçe geçmişi denetlenir. Kupon kaydedilmez.",
+    )
     if nvidia_only:
         st.caption(
             f"NVIDIA her seçimde en az %{NVIDIA_MIN_PROBABILITY * 100:.0f} model olasılığı ve "
@@ -1786,7 +1790,7 @@ def render_auto_coupon(
         return
     candidate_match_ids = tuple(sorted({int(row["id"]) for row in upcoming_records}))
     try:
-        excluded_markets = set(load_ai_coupon_market_keys(candidate_match_ids))
+        excluded_markets = set() if preview_1x else set(load_ai_coupon_market_keys(candidate_match_ids))
     except Exception as exc:
         st.error(
             "Önceki kuponlardaki maç-pazar seçimleri doğrulanamadı; "
@@ -2018,7 +2022,7 @@ def render_auto_coupon(
         ).encode("utf-8")
     ).hexdigest()
     if st.button(
-        "✨ Yapay zekâ ile 2 kupon oluştur",
+        "1X önizlemesi oluştur" if preview_1x else "✨ Yapay zekâ ile 2 kupon oluştur",
         type="primary",
         disabled=not can_generate,
         width="stretch",
@@ -2033,7 +2037,7 @@ def render_auto_coupon(
                 ]
                 generated_request = st.session_state.get("ai_coupon_generated_request")
                 if (
-                    isinstance(generated_request, dict)
+                    not preview_1x and isinstance(generated_request, dict)
                     and generated_request.get("signature") == generation_signature
                 ):
                     variants = generated_request["variants"]
@@ -2052,6 +2056,15 @@ def render_auto_coupon(
                         fallback_providers=fallback_providers,
                         reason_history=lambda: load_recent_coupon_reasons(team_names),
                     )
+                    if preview_1x:
+                        picks = [pick for variant in variants for pick in variant["picks"]]
+                        passed = sum(pick.get("nvidia_first_valid") is True for pick in picks)
+                        st.info(f"1X önizlemesi · İlk öneriler {passed}/{len(picks)} geçerli · Kayıt yapılmadı.")
+                        for pick in picks:
+                            st.text(f"{pick['match']} · {pick['market']} · {pick.get('nvidia_reason_rank')}. öneri · {pick['ai_reason']}")
+                            if pick.get("nvidia_first_issue"):
+                                st.caption(pick["nvidia_first_issue"])
+                        return
                     st.session_state["ai_coupon_generated_request"] = {
                         "signature": generation_signature,
                         "variants": variants,
